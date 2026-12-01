@@ -695,6 +695,44 @@ test("PIN 휴대폰의 빠른 연속 넘기기: PC 쓰기가 끝나기 전에 �
   expect(real(errors)).toEqual([]);
 });
 
+// CI 45208716446(2026-11-23)에서 위 시험이 ‘이전’ 한 번에 2 → 0으로 갔어요. PC가 앞 명령의 장면(1)을 아직 서버에 쓰는 동안 다음 명령(2)을 받아
+// ‘처리함(done)’을 따로 먼저 보내면, 휴대폰은 기다리던 탭을 내려놓고 늦게 온 장면 1을 그대로 보여 줬어요(2 → 1). 그때 누른 ‘이전’은 1에서 계산돼 0.
+// ‘처리함’은 그 명령이 만든 수업 쓰기와 같은 줄로 가요(함께 또는 뒤에): 휴대폰은 장면이 서버에 있기 전에 처리됐다고 보지 않아요
+test("PIN 휴대폰: PC가 앞 장면을 아직 저장하는 동안 다음 명령을 받아도 휴대폰 화면은 뒤로 가지 않고, ‘이전’ 한 번은 한 장면만", async ({ browser }) => {
+  const errors = [], who = email("teacher"), ids = DATA.lessons.find((L) => L.id === "ex-s4-boiling").pages.map((p) => p.id);
+  const pc = await teacherReady(browser, errors, who);
+  const ph = await pinPhone(browser, errors, pc);
+  const pin = pinOf(await pc.page.evaluate(() => window.__qrText));
+  await startClass(pc, errors);
+  await expect(curLabel(ph.page)).toHaveText(LABELS[0]);
+  const cur = async () => field(await adminDoc("teachers/" + pc.uid + "/sessions/s" + pin), "cur");
+  // PC의 다음 수업 쓰기(장면 1)의 거래가 읽는 단계에서 1.5초 걸려요(느린 네트워크). 그동안 PC는 다음 명령을 받아요(커밋이 늦으면 받지 않아 재현되지 않아요)
+  // main에서도 3번 중 3번 재현돼요(이 PR 전부터 있던 순서 문제, 2026-12-01)
+  let slow = true;
+  await pc.ctx.route(/documents:batchGet/, async (route) => {
+    if (slow) { slow = false; await new Promise((r) => setTimeout(r, 1500)); }
+    await route.continue().catch(() => {});
+  });
+  await ph.page.evaluate(() => { window.__seq = []; setInterval(() => { const t = (document.querySelector(".js-cur-label") || {}).textContent || ""; if (window.__seq[window.__seq.length - 1] !== t) window.__seq.push(t); }, 10); });
+  await nextBtn(ph.page).click();
+  await expect(stageLabel(pc.stage)).toHaveText(LABELS[1]);
+  expect(await cur(), "장면 1은 아직 서버에 없어요").toBe(ids[0]);
+  // PC가 장면 1을 쓰는 동안 다음 명령
+  await nextBtn(ph.page).click();
+  await expect(stageLabel(pc.stage)).toHaveText(LABELS[2]);
+  await expect.poll(cur, { timeout: 15000 }).toBe(ids[2]);
+  await ph.page.waitForTimeout(500);
+  const seq = (await ph.page.evaluate(() => window.__seq)).map((t) => LABELS.indexOf(t));
+  expect(seq, "휴대폰 화면이 뒤로 가지 않아요").toEqual([0, 1, 2]);
+  await ph.page.locator('[data-act="prev"]').first().click();
+  await expect(stageLabel(pc.stage)).toHaveText(LABELS[1]);
+  await expect(curLabel(ph.page)).toHaveText(LABELS[1]);
+  await expect.poll(cur, { timeout: 15000 }).toBe(ids[1]);
+  await ph.page.waitForTimeout(1000);
+  await expect(stageLabel(pc.stage)).toHaveText(LABELS[1]);
+  expect(real(errors)).toEqual([]);
+});
+
 // ---------- 휴대폰의 수업 시작 요청: 늦게 실행되지 않고, 실제로 시작됐으면 실패라 말하지 않아요 ----------
 const startBtn = (page) => page.locator('[data-act="m-start-ask"]');
 const tapStart = async (ph) => { await startBtn(ph.page).click(); await ph.page.locator('[data-act="m-start"]').click(); };

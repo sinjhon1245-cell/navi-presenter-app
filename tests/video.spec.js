@@ -62,6 +62,9 @@ test("영상 장면: 들어가면 멈춘 채로 뜨고(자동 재생 없음), �
   await expect(bar(page)).toContainText("일시정지");
   await page.keyboard.press("k");
   await expect.poll(() => pstate(stage)).toBe(1);
+  // K는 교사 PC가 아는 상태로 재생 · 일시정지를 골라요. 플레이어가 재생을 알린 소식이 교사 PC에 닿은 뒤(‘재생 중’)에 다시 눌러요
+  // (CI 45208716446 2회차: 그 소식보다 먼저 누르면 다시 재생을 보내 일시정지가 되지 않았어요)
+  await expect(bar(page)).toContainText("재생 중");
   await page.keyboard.press("k");
   await expect.poll(() => pstate(stage)).toBe(2);
   expect(hits.length).toBe(1);

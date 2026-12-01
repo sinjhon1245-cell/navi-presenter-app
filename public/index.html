@@ -2400,7 +2400,9 @@ button.pchip { cursor: pointer; font-family: inherit; }
     let last = done, no = Number(d.no) || 0;
     todo.forEach((c) => { last = Math.max(last, Number(c.n) || 0); if (!(allowed && applyCmd(phone, c))) no = Number(c.n) || no; });
     cmdDone[phone] = last;
-    db.doc("cmds/" + phone).update({ done: last, no }).catch(() => {});
+    // 'done' goes in the same line as the class writes these commands made, so it reaches the server with them or after them (2026-12-01).
+    // Sent on its own it could come first: the phone, its taps answered, showed the older scene that came after (2 → 1) and stepped back from there
+    sendOwn("cmds/" + phone, "update", { done: last, no });
   }
   function applyCmd(phone, c) {
     if (rehearsing || !liveS.started || liveS.ended || !(Math.abs(now() - Number(c.at)) <= CMD_LATE)) return false;
