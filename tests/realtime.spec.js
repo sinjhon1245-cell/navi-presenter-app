@@ -253,7 +253,8 @@ test("로그인하지 않은 휴대폰은 로그인 화면만 보고, 서버도 
   const docUrl = "http://" + EMU + "/v1/projects/" + PROJECT + "/databases/(default)/documents/teachers/" + uid + "/sessions/s" + pin;
   expect((await request.get(docUrl)).status()).toBe(403);
   expect((await request.patch(docUrl + "?updateMask.fieldPaths=cur", { data: { fields: { cur: { stringValue: "x" } } } })).status()).toBe(403);
-  expect((await request.get(docUrl, { headers: { Authorization: "Bearer owner" } })).status()).toBe(200);
+  // 시작 쓰기는 화면이 바뀐 뒤 0.1–0.25초 안에 서버에 닿아요(12번 중 11번은 화면이 바뀐 바로 그때는 아직 없음, 2026-12-01). 닿을 때까지 기다려 확인해요
+  await expect.poll(async () => (await request.get(docUrl, { headers: { Authorization: "Bearer owner" } })).status(), { timeout: 15000 }).toBe(200);
   expect(errors).toEqual([]);
 });
 

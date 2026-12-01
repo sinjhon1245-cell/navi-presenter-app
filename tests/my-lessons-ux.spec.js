@@ -111,8 +111,9 @@ test("⋯ 메뉴: Esc로 닫은 바로 뒤에 저장이 끝나 화면이 다시 
   await seed(page, { lessons: [a, b] });
   await rows(page).filter({ hasText: "음악 수업" }).locator(".m-sub").click();
   await expect(page.locator(".sbar-title b")).toHaveText("음악 수업");
-  // 고친 뒤 0.4초에 가는 저장을 멈춰 둬요
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 50));
+  // 고친 뒤 0.4초에 가는 저장을 멈춰 둬요. 멈출 때는 고치기 전이면 되니, 시각을 읽고 멈추는 사이에 지나가지 않을 만큼(1초) 앞으로 잡아요
+  // (전체 시험이 붐빌 때 50ms 뒤로 잡으면 그 사이에 지나가 ‘Cannot fast-forward to the past’가 났어요, 2026-12-01)
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
   await page.locator("#ls-title").fill("음악 수업 고침");
   await page.keyboard.press("Tab");
   await page.getByRole("tab", { name: "내 수업" }).click();
