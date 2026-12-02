@@ -126,12 +126,16 @@ jobs:
         run: |
           cat ~/navi-apt/LIST
           set -- ~/navi-apt/*.deb
+          # apt가 묶음 안의 설치 순서와 판 조건(Breaks)을 함께 풀어요. 예전처럼 dpkg -i로 깔면 같은 라이브러리의 두 꾸러미
+          # (Playwright가 함께 올린 libasound2t64 · libasound2-data)가 서로의 판 조건에 걸려 실패했어요(2026-12-02, CI 46868231831)
           if [ ! -e "$1" ]; then
             echo "보관한 .deb가 없어요(이 서버 이미지에 이미 있었어요)"
-          elif sudo dpkg -i ~/navi-apt/*.deb; then
+          elif sudo apt-get install -y --no-download "$@"; then
             echo "보관한 글꼴을 설치했어요"
           else
             echo "::warning::보관한 글꼴을 설치하지 못해 새로 받아요"
+            # 반쯤 깔린 꾸러미가 있으면 먼저 고쳐요(그대로 두면 다음 apt-get install이 ‘Unmet dependencies’로 멈춰요)
+            sudo apt-get -f install -y || true
             sudo apt-get update && sudo apt-get install -y fonts-noto-cjk && npx playwright install-deps chromium
           fi
       - name: 글꼴 확인 (한글 Noto Sans CJK)
