@@ -49,8 +49,9 @@ if (!existsSync(file)) {
   lines.push(head, "",
     "| 통과 | 실패 | 불안정(다시 해서 통과) | 건너뜀(그 기기에 해당 없음) | 미실행 |", "| --- | --- | --- | --- | --- |",
     "| " + [n.passed, n.failed, n.flaky, n.skipped, n.notRun].join(" | ") + " |", "",
-    "걸린 시간: " + sec(report.stats.duration) + "초", "",
-    "Firebase 에뮬레이터 시험(보안 규칙 · 실시간 · 저장 비교): 통과 " + fb.passed + (fb.other ? " · 통과 못 함 " + fb.other : ""));
+    "걸린 시간: " + sec(report.stats.duration) + "초");
+  // Firebase 시험이 이 실행에 있을 때만(화면 시험만 돈 쪽에는 적지 않아요)
+  if (fb.passed + fb.other) lines.push("", "Firebase 에뮬레이터 시험(보안 규칙 · 실시간 · 저장 비교): 통과 " + fb.passed + (fb.other ? " · 통과 못 함 " + fb.other : ""));
   if (failed.length) lines.push("", "### 실패 (위치 · 첫 줄 오류)", ...failed.slice(0, 30));
   if (flaky.length) lines.push("", "### 불안정: 처음에 실패하고 다시 해서 통과", ...flaky);
   if (notBuilt.size) lines.push("", "### 미실행: 아직 만들지 않은 기능 (기기 크기마다 1개씩)", ...[...notBuilt].map((x) => "- " + x));
