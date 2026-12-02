@@ -46,19 +46,25 @@ jobs:
             n() { v=$(grep -oE "^(ℹ|#) $1 [0-9]+" unit.log 2>/dev/null | grep -oE "[0-9]+$" | tail -1); echo "${v:-?}"; }
             echo "| $(n tests) | $(n pass) | $(n fail) | $(n skipped) | $(n todo) | $(n cancelled) |"
           } >> "$GITHUB_STEP_SUMMARY"
+          # 시험이 하나도 돌지 않았으면(파일을 못 찾음 등) 통과로 보지 않아요
+          t=$(grep -oE "^(ℹ|#) tests [0-9]+" unit.log 2>/dev/null | grep -oE "[0-9]+$" | tail -1)
+          if [ -z "$t" ] || [ "$t" -eq 0 ]; then echo "::error::단위 시험이 하나도 돌지 않았어요"; exit 1; fi
 
   playwright:
-    # main 보호 규칙이 기다리는 검사 이름(playwright)은 그대로예요. 이 작업은 아래 두 시험(화면 · Firebase)이 모두 통과했을 때만 통과해요.
-    # 둘 중 하나라도 실패 · 취소 · 건너뜀이면 실패해요(2026-12-02: 한 줄로 돌던 두 시험을 나란히 돌려 기다리는 시간을 줄였어요)
-    needs: [browser]
+    # main 보호 규칙이 기다리는 검사 이름(playwright)은 그대로예요(저장소 설정은 바꾸지 않아요). 이 작업은 세 시험 — 단위 시험(unit),
+    # 화면 시험 · Firebase 에뮬레이터 시험(browser의 두 줄) — 이 모두 ‘success’일 때만 통과해요. 하나라도 실패 · 취소 · 건너뜀 · 결과 없음이면
+    # 실패해요(판정 scripts/ci-gate.js, 단위 시험 test-unit/ci-gate.test.js). 각 시험 줄은 예상한 시험이 실제로 돌지 않았으면 스스로 실패해요
+    needs: [unit, browser]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: 두 시험 결과 모으기
-        run: |
-          echo "화면 · Firebase 시험: ${{ needs.browser.result }}"
-          if [ "${{ needs.browser.result }}" != "success" ]; then echo "::error::시험이 통과하지 않았어요(각 시험의 요약을 보세요)"; exit 1; fi
+      - uses: actions/checkout@v4
+      - name: 세 시험 결과 모으기
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          REQUIRED: unit,browser
+        run: node scripts/ci-gate.js
 
   browser:
     name: 시험 (${{ matrix.part == 'ui' && '화면 크기 6가지' || 'Firebase 에뮬레이터' }})
@@ -161,6 +167,8 @@ jobs:
         if: always()
         env:
           NAVI_PART: ${{ matrix.part == 'ui' && '화면 크기 6가지' || 'Firebase 에뮬레이터' }}
+          # 이 줄에서 실제로 돌아야 하는 프로젝트(하나라도 빠지거나 다른 프로젝트가 돌면 이 단계가 실패해요)
+          NAVI_EXPECT_PROJECTS: ${{ matrix.part == 'ui' && 'pc-1536x864,pc-1366x768,tablet-1024x768,tablet-768x1024,phone-390x844,phone-360x800' || 'firebase' }}
         run: node scripts/ci-summary.js
       - name: 결과 파일 올리기 (시간 분석용, 7일 보관)
         if: always()
