@@ -22,6 +22,7 @@
 | `public/core/slide-match.js` | PDF와 PPTX가 같은 자료인지(`pairCheck` · 양식 빼기 `stripCommon`), 교사에게 하는 설명(`pairWhy` · `pairAskWhy`), 새 장면 이름(`sceneNames`), PDF 쪽의 줄(`pageLines`) | `slide-match.test.js` |
 | `public/core/media.js` | YouTube 주소 · 시작 시각(`ytId` · `ytStart`), 화면에 넣어도 되는 주소(`safeUrl`), 파일 종류(`isPdfFile` · `isPptxFile`) | `media.test.js` |
 | `public/core/deck.js` | 장면 단계(`stageOf`), AI 없는 기본 정리(`heuristic`), 장면 글자(`textOf`), 수업이 쓰는 파일 id(`fidsOf`) | `deck.test.js` |
+| `scripts/ci-gate.js` | (앱 로직 아님) CI 필수 검사 `playwright`의 판정: 단위 · 화면 · Firebase 시험이 모두 성공일 때만 통과 | `ci-gate.test.js` |
 
 시험이 정말 결함을 잡는지는 로직을 일부러 바꿔 실패하는지로 확인했어요(기준값 8곳: 양식 60% · 같은 장 45% · 시작 시각 · 안전한 주소 · 이름 길이 등).
 

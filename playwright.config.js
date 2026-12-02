@@ -20,7 +20,9 @@ export default defineConfig({
   // GitHub Actions(CI)에서는 실패 줄을 PR에 표시하고, 요약용 결과 파일(scripts/ci-summary.js가 읽어요)도 남겨요
   reporter: process.env.CI ? [["list"], ["github"], ["json", { outputFile: "playwright-report/results.json" }]] : "list",
   forbidOnly: !!process.env.CI,
-  use: { baseURL: BASE_URL || "http://localhost:" + PORT, browserName: "chromium", storageState: process.env.STORAGE_STATE || undefined },
+  // CI에서 실패한 시험은 그 순간의 화면을 남겨요(실패할 때 올리는 test-results에 들어가요, 2026-12-02). 통과한 시험은 남기지 않아요
+  use: { baseURL: BASE_URL || "http://localhost:" + PORT, browserName: "chromium", storageState: process.env.STORAGE_STATE || undefined,
+    screenshot: process.env.CI ? "only-on-failure" : "off" },
   projects: [
     { name: "pc-1536x864", testIgnore: FIREBASE, use: { viewport: { width: 1536, height: 864 } } },
     { name: "pc-1366x768", testIgnore: FIREBASE, use: { viewport: { width: 1366, height: 768 } } },
