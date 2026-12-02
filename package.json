@@ -9,6 +9,7 @@
     "test": "playwright test",
     "test:emu": "firebase emulators:exec --only auth,firestore --project demo-navi \"playwright test --project=firebase\"",
     "test:all": "firebase emulators:exec --only auth,firestore --project demo-navi \"playwright test\"",
+    "test:ui": "playwright test --project=pc-1536x864 --project=pc-1366x768 --project=tablet-1024x768 --project=tablet-768x1024 --project=phone-390x844 --project=phone-360x800",
     "emu": "firebase emulators:start --only auth,firestore --project demo-navi"
   },
   "devDependencies": {
