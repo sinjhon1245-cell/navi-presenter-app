@@ -21,6 +21,32 @@ permissions:
   contents: read
 
 jobs:
+  # 단위 시험(test-unit/, Node 기본 node:test, 의존성 없음): 화면과 상관없는 로직(public/core/)을 브라우저 없이 확인해요.
+  # 화면을 다시 만들어도 남는 시험이에요. 아래 Playwright와 따로 돌아서, 어느 쪽이 실패했는지 바로 보여요(2026-12-02)
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 단위 시험 (node:test)
+        run: |
+          set -o pipefail
+          npm run -s test:unit 2>&1 | tee unit.log
+      - name: 결과 요약 (통과 · 실패 · 건너뜀)
+        if: always()
+        run: |
+          {
+            echo "### 단위 시험 (node:test)"
+            echo ""
+            echo "| 시험 | 통과 | 실패 | 건너뜀 | 할 일 | 취소 |"
+            echo "| --- | --- | --- | --- | --- | --- |"
+            n() { v=$(grep -oE "^(ℹ|#) $1 [0-9]+" unit.log 2>/dev/null | grep -oE "[0-9]+$" | tail -1); echo "${v:-?}"; }
+            echo "| $(n tests) | $(n pass) | $(n fail) | $(n skipped) | $(n todo) | $(n cancelled) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   playwright:
     runs-on: ubuntu-24.04
     # 작업 전체(준비 약 2분 + 시험)의 시간 제한이에요. 시험 하나하나의 시간 기준과는 따로예요.
