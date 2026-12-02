@@ -34,20 +34,33 @@ Node.js 22 이상. Firebase 에뮬레이터 시험은 자바 21이 필요해요.
 | --- | --- |
 | `npm ci` | 의존성 설치(`package-lock.json` 그대로) |
 | `npm run dev` | http://localhost:3000 — Firebase 꺼짐(이 브라우저 안에서만) |
-| `npm test` | Playwright: 화면 크기 6가지(PC 1536×864 · 1366×768, 태블릿 1024×768 · 768×1024, 휴대폰 390×844 · 360×800). 에뮬레이터가 없으면 Firebase 시험은 건너뜀 |
-| `npm run test:emu` | Firebase 에뮬레이터(가짜 프로젝트 `demo-navi`) 안에서 Firebase 시험만 |
-| `npm run test:all` | 에뮬레이터 안에서 전부(예전 CI와 같음) |
+| `npm run test:unit` | **단위 시험**(`node:test`, `test-unit/`): 화면과 상관없는 로직(`public/core/`)과 CI 판정. 브라우저 · 에뮬레이터 없이 1초 안. 의존성 없음 |
+| `npm run test:ui` | Playwright **화면 시험**: 화면 크기 6가지(PC 1536×864 · 1366×768, 태블릿 1024×768 · 768×1024, 휴대폰 390×844 · 360×800), 에뮬레이터 없이 |
+| `npm run test:emu` | Playwright **Firebase 시험**: 에뮬레이터(가짜 프로젝트 `demo-navi`) 안에서 `firebase` 프로젝트만 |
+| `npm run test:all` | 에뮬레이터 안에서 Playwright 전부(`test:ui` + `test:emu`와 같은 시험) |
+| `npm test` | Playwright 전부, 에뮬레이터가 없으면 Firebase 시험은 건너뜀 |
 
-- 화면을 바꾸면 적어도 교탁 PC(1536×864)와 휴대폰(390×844)에서 오류가 없는지, 발표자 보기가 스크롤 없이 한 화면인지 확인해요.
+- 화면과 상관없는 로직을 고치면 `npm run test:unit`, 화면을 바꾸면 적어도 교탁 PC(1536×864)와 휴대폰(390×844)에서 오류가 없는지, 발표자 보기가 스크롤 없이 한 화면인지 확인해요.
+- `public/core/`의 규칙(글자 그대로 옮기기 · `index.html`에 다시 만들지 않기 · DOM 안 씀)은 `test-unit/README.md`.
 - 시험을 지우거나 건너뛰거나 기대를 낮춰 통과시키지 않아요. 실패하면 원인을 찾아 그 PR에서 고쳐요(기능 결함이면 기능을, 시험의 기다림이 모자라면 기다림을).
 - 실제 Firebase · 실제 기기 시험은 시험 프로젝트에서만(`docs/FIREBASE-TEST-ENV.md`).
 
 ## 3. CI (GitHub Actions)
 
-- `.github/workflows/test.yml`: PR · main · 수동 실행에서 돌아요. 같은 브랜치에 새로 올리면 앞의 실행은 취소돼요.
-- 결과 요약(실행 화면의 Summary): 통과 · 실패 · 불안정 · 건너뜀(그 화면 크기에 해당 없음) · 미실행 수, Firebase 시험 수, 걸린 시간. **이 숫자를 그대로 보고해요**(건너뜀을 통과로 세지 않아요).
-- 실패하면 `test-results` · `playwright-report`가 7일 남아요.
-- 작업 시간 제한 30분. 시험 단계는 main 약 13분, PR #5 약 17–20분이에요(2026-12-02). 느린 날의 원인 분석과 개선은 CI 안정화 PR에서 해요.
+`.github/workflows/test.yml` — PR · main · 수동 실행에서 돌아요. 같은 브랜치에 새로 올리면 앞의 실행은 취소돼요.
+
+| 작업(검사 이름) | 하는 일 | 제한 |
+| --- | --- | --- |
+| `unit` | `npm run test:unit`. 시험이 하나도 돌지 않으면 실패 | 5분 |
+| `시험 (화면 크기 6가지)` | `npm run test:ui` — 6개 프로젝트마다 실제로 돈 시험이 있는지, 다른 프로젝트가 돌지 않았는지 요약 단계가 확인(아니면 실패) | 작업 30분 · 시험 단계 24분 |
+| `시험 (Firebase 에뮬레이터)` | `npm run test:emu` — `firebase` 프로젝트만 돌았는지 같은 방식으로 확인 | 작업 30분 · 시험 단계 24분 |
+| **`playwright`**(필수 검사) | 위 세 시험이 **모두 success일 때만 통과**. 하나라도 실패 · 취소 · 건너뜀 · 결과 없음이면 실패(`scripts/ci-gate.js`, 단위 시험 있음) | 5분 |
+
+- main 보호 규칙은 검사 이름 `playwright`를 기다려요. 이 이름은 바꾸지 않아요(저장소 설정 변경 없이 세 시험을 모두 묶어요).
+- 글꼴: apt로 받는 한글 글꼴 · Playwright 글꼴 `.deb`를 `actions/cache`에 보관해(열쇠 = GitHub 서버 이미지 판 + `package-lock.json`) 다음부터 받지 않아요. 깔리는 글꼴은 예전과 같아요. 서버 이미지가 바뀌면 한 번 새로 받아요.
+- 시험 단계가 24분을 넘으면 ‘취소’가 아니라 ‘실패’로 끝나 요약 · 결과 파일이 남아요. 작업 30분 제한은 늘리지 않아요.
+- 결과 요약(실행 화면의 Summary): 시험 줄마다 통과 · 실패 · 불안정 · 건너뜀(그 화면 크기에 해당 없음) · 미실행, 화면 크기별 수, 실패한 시험의 위치와 첫 줄 오류, 오래 걸린 시험 파일. **숫자를 그대로 보고해요**(건너뜀을 통과로 세지 않아요).
+- 결과 파일: `playwright-results-json-ui` · `-firebase`(늘, 7일), 실패하면 `test-results-*`(화면 사진 포함, 7일).
 
 ## 4. 배포 · 환경
 

@@ -10,11 +10,12 @@
 
 | 무엇 | 지금 |
 | --- | --- |
-| 정식 사이트 | https://navi-presenter.vercel.app = **main `6bf6c13`**(Vercel Production). main CI: 726 통과 · 0 실패 · 385 건너뜀(그 화면 크기에 해당 없음) · Firebase 145 통과 |
+| 정식 사이트 | https://navi-presenter.vercel.app = **main의 최신 커밋**(Vercel Production, main 병합 = 배포). #6 · #7 · #8 병합 전 마지막 배포는 main `6bf6c13`(2026-11-23). #6은 함수를 옮기기만 해서 기능은 그대로예요 |
+| 시험(2026-12-02) | 단위 시험 51(`node:test`) · Playwright 726 통과 · 0 실패 · 385 건너뜀(그 화면 크기에 해당 없음) · Firebase 145. #6 · #7 브랜치의 로컬 · CI 결과(`docs/DEVELOPMENT.md` 2 · 3절) |
 | 운영 Firebase | `navi-presenter-fd289`(무료 Spark, Firestore 서울). 운영 규칙 = main의 `firestore.rules`(sha256 `1f09270f…`, 2026-11-15 배포) |
 | 앱 설정(`public/navi-config.js`) | 정식 주소에서만 Firebase 켬 · `pin: false`(PIN 연결 끔) · `drive: true`(PPTX → Google 변환). localhost · Vercel 미리보기 주소에서는 Firebase 꺼짐(이 브라우저 안에서만 동작) |
 | 시험 환경 | 시험 Firebase `navi-presenter-test` + 시험 주소(브랜치 `test/live-firebase`). `docs/FIREBASE-TEST-ENV.md` |
-| 열린 PR | #5 수업 시계(Draft · 실기기 보류), 단위 시험 기반 · CI 안정화 · 이 문서(4절) |
+| 열린 PR | #5 수업 시계(Draft · 실기기 보류 · 병합 안 함). #6 단위 시험 · #7 CI · #8 이 문서는 #6 → #7 → #8 순서로 병합(4절) |
 | AI | **연결 전**: 서버 함수가 없어 늘 ‘기본 정리’(AI 아님). 설계: `docs/AI-DESIGN.md` |
 
 ## 1. 기능 상태
@@ -90,13 +91,13 @@
 
 ## 2. 알려진 결함 (데이터 안정성) — 다음에 먼저 고칠 것
 
-자세한 재현 · 개선 계획은 `docs/NEXT-DATA-SAFETY.md`.
+자세한 구현 계획 · 재현 시험 설계는 `docs/NEXT-DATA-SAFETY.md`(A · B는 한 PR로 main에서, C는 PR #5 뒤).
 
 | | 결함 | PR #5와 |
 | --- | --- | --- |
-| 1 | 내 수업을 ‘저장하는 중’일 때 창을 닫으면 방금 고친 내용이 남지 않을 수 있음 | 독립(main에서) |
-| 2 | 로그아웃 · 갑자기 닫힌 창이 허브(`lessons/hub`)를 쥔 채 남아, 다음 PC 창은 직접 이어받아야 함 | **종속**(PR #5가 고친 곳과 겹침) |
-| 3 | 두 창(두 PC · 두 탭)에서 같은 내 수업을 고치면 나중 저장이 앞 저장을 통째로 덮음(경고 없음) | 독립(main에서) |
+| A | 내 수업을 ‘저장하는 중’일 때 창을 닫으면 방금 고친 내용이 남지 않을 수 있음 | 독립(main에서) |
+| C | 로그아웃 · 갑자기 닫힌 창이 허브(`lessons/hub`)를 쥔 채 남아, 다음 PC 창은 직접 이어받아야 함 | **종속**(PR #5가 고친 곳과 겹침) |
+| B | 두 창(두 PC · 두 탭)에서 같은 내 수업을 고치면 나중 저장이 앞 저장을 통째로 덮음(경고 없음) | 독립(main에서) |
 
 그 밖의 한계: PR #5 브랜치 `docs/CLASS-CLOCK.md` 9절(수업 시계), `CLASS-STABILITY.md`, `STABILITY.md` 9절.
 
@@ -105,25 +106,27 @@
 | 무엇 | 지금 | 방향(대규모 리팩터링은 하지 않음) |
 | --- | --- | --- |
 | 한 파일 앱 | `public/index.html` 약 7,100줄(main) · 전역 `let` 70여 줄 · `render()` 300여 곳 · 클릭 처리 하나가 170여 갈래. 로직 안에서 화면을 바로 그림 | 손대는 로직부터 작게 화면 밖으로(`public/core/`, 단위 시험 PR) |
-| 시험 | Playwright만(화면을 거침). UI를 다시 만들면 대부분 함께 고쳐야 함 | 화면과 상관없는 단위 시험(`node:test`) 추가 중 |
+| 시험 | Playwright(화면을 거침) 726개가 대부분이고, 단위 시험은 51개(`public/core/` 3파일 · CI 판정)뿐. UI를 다시 만들면 Playwright 시험 대부분을 함께 고쳐야 함 | 리디자인 전에 저장 · 동기화 · 시계 · 기록 로직을 `public/core/`로 옮겨 단위 시험을 늘려요(PR #5가 정해진 뒤) |
 | 죽은 코드 | `assets` 올리기 · `memos` 컬렉션 · 아티팩트 실행 환경 분기 · `OLD_SIG` 등 | 그 부분을 고칠 때 함께 정리 |
 | 낡은 주석 | `public/claude-shim.js` 머리(“기록은 이 브라우저에”라고 적힘, 실제로는 계정에도), `firestore.rules` 54행(`run` 설명) | 그 파일을 고치는 PR에서(규칙 주석은 다음 규칙 배포 때) |
-| CI | 30분 제한 중 약 15–24분, apt 글꼴 받기가 느린 날 취소 | CI 안정화 PR(글꼴 보관, 화면 · Firebase 시험 나란히) |
+| CI | 30분 제한. apt 글꼴은 보관본으로, 화면 · Firebase 시험은 나란히(#7). 시험이 늘면 Firebase 줄이 가장 길어요 | 시간은 실행 요약의 ‘오래 걸린 시험 파일’로 보며 필요할 때 나눠요 |
 | 외부 CDN | pdf.js · JSZip · QR · Firebase SDK · Pretendard 글꼴을 CDN에서 받음. 학교망이 막으면 해당 기능이 멈춤 | 화면에 그대로 말하는지 확인, 필요하면 같은 출처로 옮기기(결정 필요) |
 | 운영 콘솔 보류 | App Check · 익명 로그인 끄기 · 웹 API 키 주소 제한 · 사용량 알림 | 별도 승인 뒤(2026-12-02 보류 결정) |
 
 ## 4. 열린 PR과 브랜치 (2026-12-02)
 
+병합 순서는 **#6 → #7 → #8**이에요(교사 승인 뒤, main 병합 = 정식 사이트 배포). main 보호 규칙이 ‘main 최신’을 요구해서, 앞 PR이 병합되면 다음 PR은 main을 합친 뒤 CI를 다시 통과해야 해요.
+
 | PR | 브랜치 | 내용 | 기준 · 의존 | 상태 |
 | --- | --- | --- | --- | --- |
 | #5 | `feature/class-clock` | 수업 시계 정확도 · 끊긴 뒤 동기화(옛 #27) | main. **운영 규칙(`validBy`)을 앱보다 먼저 배포해야 함** | Draft · 미검증 · 병합 안 함 |
-| #6 | `test/unit-core` | 단위 시험 기반(`node:test`) · 순수 함수를 `public/core/`로 | main(PR #5와 독립) | 검토 대기 |
-| #7 | `ci/stability` | CI: 글꼴 보관 · 화면 · Firebase 시험 나란히 · 결과 요약 | main(독립) | 검토 대기 |
-| #8 | `docs/current-status` | 이 문서 · 문서 최신화 · 다음 설계 | main(독립) | 검토 대기 |
+| #6 | `test/unit-core` | 단위 시험 기반(`node:test`) · 순수 함수를 `public/core/`로 | main(PR #5와 독립) | 병합 1순위 |
+| #7 | `ci/stability` | CI: 글꼴 보관 · 단위 · 화면 · Firebase 시험 나란히 · 필수 검사 `playwright`가 셋을 모두 판정 | **#6을 포함**(#6 다음에 병합) | 병합 2순위 |
+| #8 | `docs/current-status` | 이 문서 · 문서 최신화 · 다음 설계(#6 · #7이 반영된 상태로 씀) | main(독립) | 병합 3순위 |
 | — | `test/live-firebase` | 시험 주소 전용(PR #5 + 시험 설정 `navi-config.js`) | PR #5 | **병합하지 않음** |
 
-- #6 · #7은 같은 파일(`package.json` · `.github/workflows/test.yml`)의 다른 줄을 고쳐요. 둘을 함께 병합해 보는 시험(`git merge-tree`)에서 글자 충돌은 없었어요. 둘 다 병합되면 `playwright` 묶음 검사가 단위 시험(`unit`)도 기다리게 한 줄 더하는 후속 PR이 필요해요.
-- #6은 `index.html`에서 PR #5가 고치지 않은 줄만 옮겼어요(PR #5와 함께 병합해 보는 시험에서 충돌 없음).
+- #6 · #7 · #8은 PR #5와 함께 병합해 봐도(`git merge-tree`) 충돌이 없어요. #6은 `index.html`에서 PR #5가 고치지 않은 줄만 옮겼어요.
+- 이 셋이 병합된 뒤 열린 PR은 #5뿐이에요.
 
 ## 5. PR 번호: 옛 저장소와 이 저장소
 
