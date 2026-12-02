@@ -1427,9 +1427,14 @@ button.pchip { cursor: pointer; font-family: inherit; }
 <script src="navi-config.js"></script>
 <script src="claude-shim.js"></script>
 <script src="lessons.js"></script>
+<script src="core/media.js"></script>
+<script src="core/deck.js"></script>
+<script src="core/slide-match.js"></script>
 <script>
 (function () {
   "use strict";
+  // 화면과 상관없는 로직은 public/core/*.js에 있어요(위에서 먼저 불러요, 단위 시험 test-unit/). 같은 함수를 여기에 다시 만들지 않아요
+  const { STAGES, stageOf, textOf, heuristic, fidsOf, ytId, ytStart, safeUrl, isPptxFile, isPdfFile, askPair, pairCheck, fewPages, pairWhy, pairAskWhy, askRows, numOnly, sceneNames, pageLines } = window.NaviCore;
   // the address this page is served from (QR for the phone points here)
   const PAGE_URL = location.origin + location.pathname;
   const PDFJS = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
@@ -1443,7 +1448,6 @@ button.pchip { cursor: pointer; font-family: inherit; }
   const DEFAULT_LESSON = "ex-s4-boiling";
   const lessonById = (id) => LESSONS.find((L) => L.id === id);
   const lessonTag = (L) => L.grade + "학년 " + L.subject + " · " + L.unit + " · " + L.period;
-  const STAGES = ["도입", "전개", "정리"];
   const SRC = { mine: "내 자료", ex: "예시 자료", peer: "동료", viva: "비바샘" };
   const SRC_RANK = { mine: 0, ex: 1, peer: 2, viva: 3 };
   const TYPES = ["보충", "영상", "활동", "발문", "평가"];
@@ -1584,7 +1588,6 @@ button.pchip { cursor: pointer; font-family: inherit; }
   const now = () => Date.now() - clockOff;
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
   const fmt = (sec) => { sec = Math.max(0, Math.round(sec)); return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0"); };
-  const safeUrl = (u) => /^(https?:\/\/|blob:)/i.test(String(u || "")) ? String(u) : "";
   const num = (v) => { const n = parseInt(v, 10); return isNaN(n) ? null : n; };
   const dt = (t) => { const d = new Date(t); return (d.getMonth() + 1) + "월 " + d.getDate() + "일 " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
   const dayName = (t) => "일월화수목금토"[new Date(t).getDay()];
@@ -2743,7 +2746,6 @@ button.pchip { cursor: pointer; font-family: inherit; }
   // said where the picture would be: a PC that lost the file, or a phone · another PC that never had it
   const fileGone = () => isHub() && !stageDevice ? "이 브라우저에 파일이 없어요. 파일을 다시 넣어 주세요." : "이 파일은 교사 PC에만 있어요.";
   let fileNote = "", fileList = null, fileDel = null, vidNote = null;
-  const fidsOf = (d) => !d ? [] : Array.from(new Set([d.file && d.file.fid].concat((d.pages || []).map((p) => p.fid), (d.res || []).map((r) => r.fid)).filter((x) => typeof x === "string" && /^f-/.test(x))));
   function knownDecks() {
     const run = runStore.get(runKey());
     return MINE.map((x) => [x.deck, x.title]).concat(localMine.map((x) => [x.deck, x.title]), recents.map((x) => [x.deck, x.title]), [[D, D.title]],
@@ -2948,12 +2950,6 @@ button.pchip { cursor: pointer; font-family: inherit; }
   const order = () => pages().map((p) => p.id);
   const pageById = (id) => pages().find((p) => p.id === id);
   const idx = (id) => order().indexOf(id);
-  function stageOf(p, i, n) {
-    if (STAGES.includes(p.stage)) return p.stage;
-    if (n >= 4 && i < Math.max(1, Math.round(n * 0.2))) return "도입";
-    if (n >= 5 && i >= n - Math.max(1, Math.round(n * 0.2))) return "정리";
-    return "전개";
-  }
   const stageById = (id) => { const i = idx(id); return i < 0 ? "" : stageOf(pages()[i], i, pages().length); };
   function slideOf(id) {
     const p = pageById(id);
@@ -2963,10 +2959,6 @@ button.pchip { cursor: pointer; font-family: inherit; }
     if (p.layout) return Object.assign({}, p, base);
     if (p.url || (p.fid && p.pg)) return Object.assign({}, base, { layout: "image", url: pageSrc(p), key: pageKey(p), title: base.label, ar: p.ar });
     return Object.assign({}, base, { layout: "list", eye: D.title, title: p.title || base.label, items: p.lines || [] });
-  }
-  function textOf(p) {
-    if (p.layout) return [p.title, p.sub, (p.rows || []).map((r) => r.join(" ")).join(" / "), (p.choices || []).join(" "), (p.items || []).join(" / "), (p.defs || []).map((d) => d.join(": ")).join(" / ")].filter(Boolean).join(" · ");
-    return p.text || [p.title, (p.lines || []).join(" / ")].filter(Boolean).join(" · ");
   }
   const curSlide = () => slideOf(S.cur) || slideOf(order()[0]) || { label: "", notes: "", min: 1, layout: "list", items: [], concepts: [], say: [] };
   const resources = () => (D.res || []).map((r) => Object.assign({ s: "mine", scene: "" }, r));
@@ -3724,23 +3716,11 @@ button.pchip { cursor: pointer; font-family: inherit; }
     return "";
   }
   // what a material turns into on the student screen: a made-for-class card, a picture, a video, a PDF, or only its title
-  function ytId(u) {
-    const m = String(u || "").match(/(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i);
-    return m ? m[1] : "";
-  }
   // ---------- YouTube on the student screen (2026-11-11, docs/VIDEO.md) ----------
   // A video never starts by itself: the frame is loaded without autoplay and shows paused (YouTube's own still picture).
   // The teacher PC plays and pauses it through YouTube's embed messages (enablejsapi, no extra script). The frame stays put
   // through redraws (paint · keepFrame), so a light, a phone's tap or the clock never starts it over. Where a video was left is kept
   // for this page (vidPos), and it comes back paused there. When it ends, nothing moves on by itself.
-  // start time written in a link: t=90 · t=90s · t=1m30s · start=90
-  function ytStart(u) {
-    const m = String(u || "").match(/[?&#](?:t|start)=([0-9hms]+)/i);
-    if (!m) return 0;
-    if (/^\d+$/.test(m[1])) return Number(m[1]);
-    const part = (c) => { const x = new RegExp("(\\d+)" + c).exec(m[1]); return x ? Number(x[1]) : 0; };
-    return part("h") * 3600 + part("m") * 60 + part("s");
-  }
   const YT_ORIGINS = ["https://www.youtube-nocookie.com", "https://www.youtube.com"];
   const vidPos = {};
   // the video the student screen shows now: its key (s:{scene} · r:{material}), the second its frame starts from (fixed while it stays,
@@ -4342,15 +4322,6 @@ button.pchip { cursor: pointer; font-family: inherit; }
   }
   // said once, short: nothing has to be checked before class (2026-11-14). The stages only group the scene bar; question titles became key lines
   const BASIC_MSG = "기본 정리만 했어요(AI 분석 아님). 장 순서로 도입 · 전개 · 정리를 나누고, 물음표로 끝나는 제목은 핵심 발화로 옮겼어요. 고치지 않고 바로 시작해도 돼요.";
-  // no AI: keep the deck's order, mark stages, and turn question-like titles into a first line to say
-  function heuristic(list) {
-    const n = list.length;
-    return list.map((p, i) => Object.assign({}, p, {
-      stage: stageOf(p, i, n),
-      say: (p.say && p.say.length) ? p.say : (/[?？]\s*$/.test(p.title || p.label || "") ? [(p.title || p.label).slice(0, 100)] : []),
-      concepts: p.concepts || [], rec: p.rec || [], want: p.want || ""
-    }));
-  }
 
   // ---------- uploads ----------
   // a failed download is forgotten, so pressing again retries instead of failing until a reload
@@ -4366,8 +4337,6 @@ button.pchip { cursor: pointer; font-family: inherit; }
   }
   const NET_ERR = "읽기 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 다시 올려 주세요.";
   const LIVE_ERR = "수업 중에는 수업 자료를 바꿀 수 없어요. 수업을 끝내고 올려 주세요.";
-  const isPptxFile = (f) => /\.pptx$/i.test(String((f && f.name) || ""));
-  const isPdfFile = (f) => !!f && (/\.pdf$/i.test(String(f.name || "")) || f.type === "application/pdf");
   // mode: "new" a lesson of its own (in my lessons) · "append" scenes after the last scene of my lesson on screen
   // · "pair" the other half of the lesson on screen (the notes of its PPTX, or the look of its PDF), checked before anything changes
   function handleFile(file, mode) {
@@ -4403,127 +4372,6 @@ button.pchip { cursor: pointer; font-family: inherit; }
     render();
   }
 
-  // ---------- is this PDF the same deck as this PPTX? (2026-11-14, docs/SLIDE-IMPORT.md) ----------
-  // Never by the file name alone: the number of slides first, then the words on each slide (pairs of letters, so spacing and line breaks
-  // do not matter). Hidden PPTX slides are left out when the PDF left them out, as PowerPoint does by default.
-  // ok: the notes go on. count · text · order: nothing goes on and the screen says why.
-  // few (too few words to tell) · some (a few slides differ, nothing moved: edited after saving the PDF, maybe): the teacher decides
-  const normWords = (s) => String(s || "").toLowerCase().replace(/[^0-9a-zㄱ-ㆎ가-힣]+/g, "");
-  function grams(s) { const t = normWords(s), g = new Set(); for (let i = 0; i + 1 < t.length; i++) g.add(t.slice(i, i + 2)); return g; }
-  function overlap(a, b) { let n = 0; a.forEach((x) => { if (b.has(x)) n++; }); return n / Math.min(a.size, b.size); }
-  const askPair = (v) => v === "few" || v === "some";
-  // The template: pairs of letters found on most pages of one deck (a school header and footer, the lesson name on every slide)
-  // say nothing about which slide is which. Left in, they made two different lessons on the same school template look the same,
-  // and the notes went on the wrong lesson (2026-11-15, PR #18). Each deck is cleaned on its own: its PDF pages, its PPTX slides.
-  // share: how much of the deck's words were template, so the screen can say so
-  function stripCommon(list) {
-    const n = list.length;
-    if (n < 3) return { list, share: 0 };
-    const lim = Math.max(3, Math.ceil(n * 0.6)), cnt = new Map();
-    list.forEach((g) => g.forEach((x) => cnt.set(x, (cnt.get(x) || 0) + 1)));
-    let all = 0, kept = 0;
-    const out = list.map((g) => { const s = new Set(); g.forEach((x) => { all++; if (cnt.get(x) < lim) { s.add(x); kept++; } }); return s; });
-    return { list: out, share: all ? 1 - kept / all : 0 };
-  }
-  // texts: the words of each PDF page (at most 40), total: the PDF's number of pages, slides: readPptx (or the lesson's own scenes).
-  // The same number of slides only lets the two be compared; each slide's own words (template left out) decide, slide by slide
-  function pairCheck(texts, slides, total) {
-    const shown = slides.filter((s) => !s.hidden), hid = slides.length - shown.length;
-    const all = total === shown.length ? shown : total === slides.length ? slides : null;
-    if (!all) return { v: "count", pdf: total, pptx: shown.length, hid };
-    const use = all.slice(0, texts.length), n = use.length;
-    const sa = stripCommon(texts.map(grams)), sb = stripCommon(use.map((s) => grams(s.words)));
-    const A = sa.list, B = sb.list, can = (g) => g.size >= 4, tpl = Math.max(sa.share, sb.share) >= 0.3;
-    const off = [], moved = [];
-    let cmp = 0, good = 0;
-    for (let i = 0; i < n; i++) {
-      if (!can(A[i]) || !can(B[i])) continue;
-      cmp++;
-      if (overlap(A[i], B[i]) >= 0.45) { good++; continue; }
-      off.push(i + 1);
-      // this page's words are on another slide of the PPTX: the order differs, and notes put on in order would land on the wrong slides
-      for (let j = 0; j < n; j++) if (j !== i && can(B[j]) && overlap(A[i], B[j]) >= 0.6) { moved.push([i + 1, j + 1]); break; }
-    }
-    const h = all === shown ? hid : 0;
-    if (moved.length) return { v: "order", moved, n };
-    if (cmp >= Math.min(3, n) && good >= cmp * 0.8) return { v: "ok", use, off, n, hid: h, tpl };
-    if (cmp && good < cmp * 0.5) return { v: "text", off, n, tpl };
-    if (cmp >= Math.min(3, n)) return { v: "some", use, off, n, hid: h, tpl };
-    return { v: "few", use, n, hid: h, tpl };
-  }
-  const fewPages = (a) => a.slice(0, 3).join(" · ") + "장" + (a.length > 3 ? " 외 " + (a.length - 3) + "장" : "");
-  // why nothing was put on, in the teacher's words (what, with its particle: "PPTX는" for a PPTX picked, "이 수업은" for the lesson on screen)
-  function pairWhy(c, what) {
-    if (c.v === "count") return "PDF는 " + c.pdf + "장, " + what + " " + c.pptx + "장이라 같은 자료가 아니에요" + (c.hid ? "(숨긴 장 " + c.hid + "개는 빼고 셌어요)" : "") + ".";
-    if (c.v === "order") return "장 순서가 서로 달라요(PDF " + c.moved[0][0] + "장의 글자가 " + (what === "PPTX는" ? "PPTX" : "이 수업의") + " " + c.moved[0][1] + "장에 있어요). 순서대로 붙이면 다른 장에 붙어요.";
-    // the same school template on two different lessons: said plainly, so the teacher does not think the files only look a little off
-    if (c.tpl) return "두 파일은 같은 머리글 · 바닥글을 쓰지만 장마다의 내용이 달라요(" + fewPages(c.off) + "). 장 수(" + c.n + "장)만 같은 다른 수업 같아요.";
-    return "장 수(" + c.n + "장)는 같지만 " + fewPages(c.off) + "의 글자가 서로 달라 다른 자료 같아요.";
-  }
-  // the question asked once when the teacher has to decide (few · some): what was found, and that the slides below can be compared
-  function pairAskWhy(a) {
-    const head = a.look ? "PDF와 이 수업의 장 수(" + a.n + "장)는 같지만, " : "PDF와 PPTX의 장 수(" + a.n + "장)는 같지만, ";
-    const why = a.v === "some" ? fewPages(a.off) + "의 글자가 달라요. PDF로 저장한 뒤 고쳤을 수도, 다른 수업일 수도 있어요."
-      : (a.tpl ? "같은 머리글 · 바닥글을 빼면 장마다의 글자가 적어" : "글자가 적어") + " 같은 자료인지 확인하지 못했어요." + (a.look ? "" : a.same ? " 파일 이름은 같아요." : " 파일 이름도 달라요.");
-    return head + why + " 아래 장을 비교해 보고 같은 수업일 때만 " + (a.look ? "원래 모양을 넣어 주세요." : "노트를 붙여 주세요.");
-  }
-  // the slides shown side by side for that question: the slides that differ, else the first, the middle and the last
-  function askRows(a) {
-    const n = a.n, pick = a.v === "some" && a.off && a.off.length ? a.off.slice(0, 2).concat([[1, Math.ceil(n / 2), n].find((i) => !a.off.includes(i))]) : [1, Math.ceil(n / 2), n];
-    return Array.from(new Set(pick.filter((i) => i >= 1 && i <= n))).sort((x, y) => x - y);
-  }
-  // ---------- scene names for imported slides (2026-11-15, docs/SLIDE-IMPORT.md 6) ----------
-  // pieces: each slide's words as they read: [title, line, …] from a PPTX, the lines of a PDF page. Never a name: a line on most slides
-  // (a template's header · footer, numbers aside: "· 3 / 18" counts as the same footer), a page number. Slides that share a title (a teacher's
-  // deck puts the activity's name on each of its slides) read apart: the title's short form and the slide's own first line ("활동1 · 역할
-  // 나누기"); none of its own → its place among them ("활동1 (4/5)"). No words at all → "글자 없는 장". Only new scenes are named so:
-  // a saved lesson keeps its names, and slides · notes keep their order
-  const cutAt = (s, max) => {
-    s = String(s || "").trim();
-    if (s.length <= max) return s;
-    const c = s.slice(0, max - 1), sp = c.lastIndexOf(" ");
-    return (sp >= max * 0.5 ? c.slice(0, sp) : c).replace(/[\s,.·:;\-–]+$/, "") + "…";
-  };
-  const numOnly = (s) => /^[\s\d·/.,:\-–()|#]*$/.test(s) || /^(p\.?\s*)?\d+\s*(쪽|장|p)?$/i.test(s);
-  // "활동1. 문제 찾기" → "활동1", "도입: 생각 열기" → "도입"; no such mark → its first two words
-  const shortTitle = (t) => { const m = t.match(/^(\S{1,8}?)\s*[.:·)]\s*\S/); if (m) return m[1]; const w = t.split(" "); return w.length > 2 ? w.slice(0, 2).join(" ") : t; };
-  function sceneNames(pieces) {
-    const n = pieces.length, lim = n >= 3 ? Math.max(3, Math.ceil(n * 0.6)) : Infinity, key = (s) => s.replace(/\d+/g, "#"), cnt = new Map();
-    const P = pieces.map((ps) => (ps || []).map((s) => String(s || "").replace(/\s+/g, " ").trim()).filter((s) => s && !numOnly(s)));
-    P.forEach((ps) => new Set(ps.map(key)).forEach((k) => cnt.set(k, (cnt.get(k) || 0) + 1)));
-    const own = P.map((ps) => ps.filter((s) => cnt.get(key(s)) < lim));
-    const base = own.map((ps) => ps[0] || ""), at = new Map();
-    base.forEach((b, i) => at.set(b, (at.get(b) || []).concat(i)));
-    const out = base.map((b, i) => {
-      const g = at.get(b), k = g.indexOf(i) + 1;
-      if (!b) return "글자 없는 장" + (g.length > 1 ? " (" + k + "/" + g.length + ")" : "");
-      if (g.length === 1) return cutAt(b, 24);
-      // its own line: one the others of the same title do not have (a shared "모둠 활동 · 10분" tells nothing)
-      const theirs = new Set();
-      g.forEach((j) => { if (j !== i) own[j].slice(1).forEach((s) => theirs.add(s)); });
-      const mine = own[i].slice(1).find((s) => s !== b && !theirs.has(s)), short = cutAt(shortTitle(b), 12);
-      return mine ? cutAt(short + " · " + mine, 28) : short + " (" + k + "/" + g.length + ")";
-    });
-    // still the same (two own lines that start alike and were cut): their place among those
-    const same = new Map();
-    out.forEach((l, i) => same.set(l, (same.get(l) || []).concat(i)));
-    return out.map((l, i) => { const g = same.get(l); return g.length > 1 ? cutAt(l, 20) + " (" + (g.indexOf(i) + 1) + "/" + g.length + ")" : l; });
-  }
-  // a PDF page's words in lines (pdf.js marks a line's end, or the line moves down): the pieces sceneNames reads
-  const pageLines = (tc) => {
-    const out = [];
-    let cur = "", y = null;
-    const put = () => { const s = cur.replace(/\s+/g, " ").trim(); if (s) out.push(s); cur = ""; };
-    tc.items.forEach((x) => {
-      const yy = x.transform ? Math.round(x.transform[5]) : y;
-      if (y !== null && yy !== y) put();
-      cur += (cur ? " " : "") + (x.str || "");
-      y = yy;
-      if (x.hasEOL) { put(); y = null; }
-    });
-    put();
-    return out;
-  };
   // small pictures of a PDF's pages, made only for the question when the PDF is not part of the lesson yet ('PDF 넣기'): kept in this window only
   async function pdfThumbs(pdf, idxs) {
     const out = {};
