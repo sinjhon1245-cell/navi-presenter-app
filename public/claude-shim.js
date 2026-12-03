@@ -365,6 +365,15 @@
         update: (p, opts) => counted(() => (opts && opts.base ? guarded(ref, p, opts.base) : F.updateDoc(ref, prep(p)))),
         // 같은 방식(몇 초 안에만, 누른 차례대로)으로 문서에 덧써요: PIN 휴대폰의 ‘명령’(cmds/{휴대폰})
         put: (p) => counted(() => guarded(ref, p, {}, true)),
+        // 판을 확인하며 통째로 쓰기(2026-12-02, docs/DATA-SAFETY.md): 거래 안에서 서버의 지금 문서를 읽어 fn(문서 또는 null)에 넘기고,
+        // fn이 { write }를 돌려줄 때만 그 문서를 써요. 읽은 뒤 커밋 전에 다른 곳이 이 문서를 바꾸면 서버가 커밋을 거절하고 SDK가 fn을 다시 불러요
+        // (다시 읽음) → 끼어든 저장을 덮지 않아요. 끊긴 동안은 거래가 실패해요(모아 두었다 나중에 보내지 않아요). 돌려주는 값은 fn의 result
+        setIf: (fn) => counted(() => F.runTransaction(fb.fs, async (tx) => {
+          const s = await tx.get(ref);
+          const out = fn(s.exists() ? unpack(s.data()) : null) || {};
+          if (out.write) tx.set(ref, prep(out.write));
+          return out.result;
+        })),
         delete: () => counted(() => F.deleteDoc(ref))
       };
     }
