@@ -46,6 +46,13 @@
     if ((known || []).some((k) => k && k.at === v.at && k.h === v.h)) return "write";
     return "conflict";
   }
+  // 지워도 되는지(2026-12-04, 거래 안에서 서버 문서를 읽고 판정): 교사가 지울지 물을 때 본 판(또는 이 창이 저장한 판)일 때만 지워요.
+  // 없으면 이미 지워졌거나 아직 저장되지 않은 수업 → 'gone'(지울 것이 없음), 그 밖(다른 창 · 기기가 그 뒤에 고침) → 'changed'(지우지 않고 다시 물음)
+  function decideDel(server, seen) {
+    if (!server) return "gone";
+    const v = verOf(server);
+    return (seen || []).some((k) => k && k.at === v.at && k.h === v.h) ? "delete" : "changed";
+  }
   // 이번에 쓸 판(at): 지금 시각, 단 아는 판과 같은 값은 피해요(같은 창에서 같은 밀리초에 두 번 저장할 때)
   function nextAt(now, known) {
     let t = Math.max(1, Math.floor(Number(now) || 0));
@@ -131,7 +138,7 @@
   const isOld = (e, now) => (Number(now) || 0) - (Number(e && e.at) || 0) > KEEP_DAYS * 24 * 3600 * 1000;
 
   root.NaviCore = Object.assign(root.NaviCore || {}, {
-    stableJson, bodyOf, bodyHash, sameBody, verOf, decide, nextAt,
+    stableJson, bodyOf, bodyHash, sameBody, verOf, decide, decideDel, nextAt,
     PENDING, pendingKey, journalKey, pageOfKey, entryKey, KEEP_DAYS, readJournal, putEntry, markSent, settle, dropEntry, adoptJournal, isOld
   });
 })(globalThis);

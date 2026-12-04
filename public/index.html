@@ -1436,7 +1436,7 @@ button.pchip { cursor: pointer; font-family: inherit; }
   "use strict";
   // 화면과 상관없는 로직은 public/core/*.js에 있어요(위에서 먼저 불러요, 단위 시험 test-unit/). 같은 함수를 여기에 다시 만들지 않아요
   const { STAGES, stageOf, textOf, heuristic, fidsOf, ytId, ytStart, safeUrl, isPptxFile, isPdfFile, askPair, pairCheck, fewPages, pairWhy, pairAskWhy, askRows, numOnly, sceneNames, pageLines,
-    bodyOf, bodyHash, sameBody, verOf, decide, nextAt, journalKey, pageOfKey, entryKey, readJournal, putEntry, markSent, settle, dropEntry, adoptJournal, isOld } = window.NaviCore;
+    bodyOf, bodyHash, sameBody, verOf, decide, decideDel, nextAt, journalKey, pageOfKey, entryKey, readJournal, putEntry, markSent, settle, dropEntry, adoptJournal, isOld } = window.NaviCore;
   // the address this page is served from (QR for the phone points here)
   const PAGE_URL = location.origin + location.pathname;
   const PDFJS = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
@@ -1566,8 +1566,9 @@ button.pchip { cursor: pointer; font-family: inherit; }
   let rowMenu = null, acctOpen = false;
   // my lessons (2026-11-11, docs/MY-LESSONS.md). MINE: what the active store holds (the account when the teacher PC is signed in, else this browser).
   // localMine: this browser's rows (kept even after moving into the account). mineSeen: the list has arrived. mineBase: what was last saved, per lesson.
-  // mineAsk: an open · new · copy waiting for '그래도 바꾸기'. mineDel: the lesson whose delete is being confirmed
-  let MINE = [], localMine = [], mineSeen = false, mineMsg = "", mineNote = "", mineErr = false, mineAsk = null, mineDel = null;
+  // mineAsk: an open · new · copy waiting for '그래도 바꾸기'. mineDel: the lesson whose delete is being confirmed,
+  // mineDelSeen: the version the teacher saw when asking (only that one is deleted), mineDelCur: a newer version another window or device saved (asked again)
+  let MINE = [], localMine = [], mineSeen = false, mineMsg = "", mineNote = "", mineErr = false, mineAsk = null, mineDel = null, mineDelSeen = null, mineDelCur = null;
   const mineBase = {};
   let resetAsk = null, keepMine = true, qOpen = false, qDraft = "", toolsOpen = false, moreOpen = false;
   let localOK = null, uploadOrig = null, resPv = null;
@@ -2301,13 +2302,13 @@ button.pchip { cursor: pointer; font-family: inherit; }
       all: (store) => run(store, "readonly", (s) => s.getAll()),
       put: (store, v) => run(store, "readwrite", (s) => s.put(clone(v))),
       del: (store, id) => run(store, "readwrite", (s) => s.delete(id)),
-      // read · compare · write in one readwrite transaction (another tab cannot slip in between). fn(row or null) → { put?, result }
+      // read · compare · write in one readwrite transaction (another tab cannot slip in between). fn(row or null) → { put? | del?, result }
       swap: (store, id, fn) => open().then((d) => new Promise((res, rej) => {
         const tx = d.transaction(store, "readwrite"), s = tx.objectStore(store);
         let out = {}, bad = null;
         const g = s.get(id);
         g.onsuccess = () => {
-          try { out = fn(g.result || null) || {}; if (out.put) s.put(clone(out.put)); } catch (e) { bad = e; try { tx.abort(); } catch (x) {} }
+          try { out = fn(g.result || null) || {}; if (out.put) s.put(clone(out.put)); else if (out.del) s.delete(id); } catch (e) { bad = e; try { tx.abort(); } catch (x) {} }
         };
         tx.oncomplete = () => res(out.result);
         tx.onerror = tx.onabort = () => rej(bad || tx.error || new Error("aborted"));
@@ -2670,10 +2671,20 @@ button.pchip { cursor: pointer; font-family: inherit; }
       return r;
     });
   }
-  function dropMine(id) {
-    MINE = MINE.filter((x) => x.id !== id);
-    if (storeOk) jrnWrite(dropEntry(jrnRead(), entryKey(jrnId(), id)));
-    return mineAcct() ? db.doc("decks/" + id).delete() : local.del("lessons", id);
+  // deletes only a version the teacher saw (seen): read · compared · deleted in one transaction (2026-12-04), so a change another window or device
+  // saved after the teacher asked is never deleted unasked. Offline the transaction fails (nothing is queued to delete later). → { v: delete · gone · changed, cur }
+  function dropMine(id, seen) {
+    const judge = (cur) => decideDel(cur, seen);
+    if (mineAcct()) {
+      const ref = db.doc("decks/" + id);
+      return ref.setIf ? ref.setIf((cur) => { const v = judge(cur); return v === "delete" ? { remove: true, result: { v, cur } } : { result: { v, cur } }; })
+        : ref.delete().then(() => ({ v: "delete", cur: null }));
+    }
+    return local.swap("lessons", id, (row) => {
+      const cur = row && row.kind === "mine" && row.deck ? Object.assign({}, row.deck, { at: row.at, made: row.made }) : null;
+      const v = judge(cur);
+      return v === "delete" ? { del: true, result: { v, cur } } : { result: { v, cur } };
+    });
   }
   const mineSaved = (p) => p.then(() => { mineErr = false; render(); }, () => { mineErr = true; render(); mineRetry(); });
   // saved a moment after the last change, only when the words really changed. The lesson another PC is teaching right now keeps the words that PC has
@@ -2940,14 +2951,36 @@ button.pchip { cursor: pointer; font-family: inherit; }
     mineDel = null;
     if (!r) return render();
     if (isMine() && D.myId === id && S.started && !S.ended) { mineMsg = "수업 중인 수업은 지울 수 없어요."; return render(); }
+    // what may be deleted: the version the teacher saw when asking, and the versions this window saved itself (read when the delete goes,
+    // after this window's own saves still on their way)
+    const asked = mineDelSeen || [];
     // the change still waiting to be saved goes with the lesson (it would write the lesson back when the screen moves on)
-    mineGone.add(id); delete mineBase[id];
-    if (isMine() && D.myId === id) { clearTimeout(mineTimer); mineTimer = null; }
-    mineSaved(dropMine(id));
-    mineNote = "‘" + r.title + "’을 지웠어요. 수업 기록은 그대로예요.";
-    // the lesson on screen was this one: the default example takes its place, and '내 수업' stays in front
-    if (isMine() && D.myId === id) { openLesson(DEFAULT_LESSON); libOpen = true; libMode = "mine"; }
+    const waiting = isMine() && D.myId === id && !!mineTimer;
+    mineGone.add(id);
+    if (waiting) { clearTimeout(mineTimer); mineTimer = null; }
+    mineMsg = ""; mineNote = "";
     render();
+    // not deleted after all: a change of this window that was waiting is saved as usual (nothing is sent when there was none)
+    const kept = () => { mineGone.delete(id); if (waiting && isMine() && D.myId === id) saveMineSoon(); };
+    // after this page's own saves still on their way (one line, in order)
+    const run = () => dropMine(id, asked.concat(mineKnown[id] || [])), job = mineLine.then(run, run);
+    mineLine = job.catch(() => {});
+    job.then((res) => {
+      if (res.v === "changed") {
+        // changed elsewhere after the teacher asked: nothing deleted, and the teacher is asked again with that version
+        kept(); mineDel = id; mineDelSeen = [verOf(res.cur)]; mineDelCur = res.cur; render(); return;
+      }
+      MINE = MINE.filter((x) => x.id !== id); delete mineBase[id];
+      if (storeOk) jrnWrite(dropEntry(jrnRead(), entryKey(jrnId(), id)));
+      mineNote = "‘" + r.title + "’을 지웠어요. 수업 기록은 그대로예요.";
+      // the lesson on screen was this one: the default example takes its place, and '내 수업' stays in front
+      if (isMine() && D.myId === id) { openLesson(DEFAULT_LESSON); libOpen = true; libMode = "mine"; }
+      render();
+    }, () => {
+      kept();
+      mineMsg = "‘" + r.title + "’을 지우지 못했어요. 인터넷 연결을 확인한 뒤 다시 지워 주세요.";
+      render();
+    });
   }
   // kept in this browser before my lessons existed: an example edited before 2026-11-11, or a lesson made here before signing in.
   // Shown in the list, and moved in when the teacher opens it. The row it came from stays (marked movedTo), nothing is deleted
@@ -5260,9 +5293,11 @@ button.pchip { cursor: pointer; font-family: inherit; }
           '<button data-act="my-dup" data-v="' + esc(r.id) + '">복제</button>' +
           '<button class="danger" data-act="my-del-ask" data-v="' + esc(r.id) + '"' + (on && live ? ' disabled title="수업 중인 수업은 지울 수 없어요"' : "") + ">삭제</button></div>" : "") +
         "</div>" +
-        (mineDel === r.id ? '<div class="confirm pop" role="group" aria-label="수업 지우기"><span>‘' + esc(r.title) + "’을 지울까요? 수업 기록은 그대로 남아요.</span>" +
+        (mineDel === r.id ? '<div class="confirm pop" role="group" aria-label="수업 지우기"><span>' + (mineDelCur ? "‘" + esc(mineDelCur.title || r.title) + "’은 다른 기기나 창에서 고친 수업이에요(" +
+            md(mineDelCur.at) + " " + hm(mineDelCur.at) + " 고침 · " + (mineDelCur.pages || []).length + "장면). 그래도 지울까요?"
+          : "‘" + esc(r.title) + "’을 지울까요? 수업 기록은 그대로 남아요.") + "</span>" +
           (gsCan() && f && f.fid && gsLocal()[f.fid] ? '<label class="check"><input type="checkbox" id="gs-del-too"' + (gsDelToo ? " checked" : "") + "> Google Drive의 변환 파일도 휴지통으로</label>" : "") +
-          '<button class="btn small" data-act="my-del" data-v="' + esc(r.id) + '">지우기</button><button class="btn small ghost" data-act="my-del-no">취소</button></div>' : "");
+          '<button class="btn small" data-act="my-del" data-v="' + esc(r.id) + '">' + (mineDelCur ? "그래도 지우기" : "지우기") + '</button><button class="btn small ghost" data-act="my-del-no">취소</button></div>' : "");
     };
     const ask = mineAsk && mineAsk.act !== "copy" ? switchRisk() : [];
     const recent = recents.filter((x) => !(x.kind === "example" && x.edited && x.deck && !x.movedTo)).slice(0, 4);
@@ -6790,12 +6825,14 @@ button.pchip { cursor: pointer; font-family: inherit; }
       case "mine-yes": if (mineAsk) doSwitch(mineAsk.act, mineAsk.v); break;
       case "mine-no": mineAsk = null; render(); break;
       case "my-dup": rowMenu = null; dupMine(v); break;
-      case "my-del-ask": rowMenu = null; mineDel = v; mineNote = ""; render(); break;
+      case "my-del-ask": { rowMenu = null; mineDel = v; mineNote = ""; const r = MINE.find((x) => x.id === v); mineDelSeen = r && r.ver ? [r.ver] : []; mineDelCur = null; render(); break; }
       case "my-del-no": mineDel = null; render(); break;
       case "my-del": {
         // the Drive copy first, while the press still counts (Google's window may open); the lesson goes either way
         const row = MINE.find((x) => x.id === v), ff = row && row.deck && row.deck.file, gids = ff && ff.fid ? [].concat(gsLocal()[ff.fid] || []) : [];
-        if (gids.length && gsDelToo && gsCan()) gsTrash(gids);
+        // not when the list already shows a newer version than the one asked about (the lesson will be asked about again, not deleted)
+        const same = !row || !row.ver || (mineDelSeen || []).some((k) => k && k.at === row.ver.at && k.h === row.ver.h);
+        if (gids.length && gsDelToo && gsCan() && same) gsTrash(gids);
         delMine(v); break;
       }
       case "link-go": {

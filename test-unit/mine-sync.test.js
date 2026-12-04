@@ -20,6 +20,27 @@ describe("같은 내용 · 지문", () => {
   });
 });
 
+describe("decideDel: 지워도 되는지(2026-12-04, 거래 안에서 서버 문서를 읽고 판정)", () => {
+  const seen = C.verOf(doc("원래", 1, 1000));
+  it("지울지 물을 때 본 판이면 지워요", () => {
+    assert.equal(C.decideDel(doc("원래", 1, 1000), [seen]), "delete");
+  });
+  it("그 뒤 다른 창 · 기기가 고쳤으면(시각이나 내용이 다름) 지우지 않고 다시 물어요", () => {
+    assert.equal(C.decideDel(doc("원래", 2, 2000), [seen]), "changed");
+    assert.equal(C.decideDel(doc("원래", 2, 1000), [seen]), "changed", "같은 밀리초여도 내용이 다르면");
+    assert.equal(C.decideDel(doc("원래", 1, 2000), [seen]), "changed", "내용이 같아도 다른 판");
+    assert.equal(C.decideDel(doc("원래", 1, 1000), []), "changed", "본 판이 없으면 지우지 않음");
+    assert.equal(C.decideDel(doc("원래", 1, 1000), [null]), "changed");
+  });
+  it("이 창이 저장한 판(본 판 목록에 함께)이면 지워요", () => {
+    const mine = C.verOf(doc("이 창이 고침", 2, 3000));
+    assert.equal(C.decideDel(doc("이 창이 고침", 2, 3000), [seen, mine]), "delete");
+  });
+  it("서버에 없으면(이미 지움 · 아직 저장 전) 지울 것이 없어요", () => {
+    assert.equal(C.decideDel(null, [seen]), "gone");
+  });
+});
+
 describe("decide: 저장해도 되는지(거래 안에서 서버 문서를 읽고 판정)", () => {
   const base = C.verOf(doc("원래", 1, 1000));
   it("서버가 이 창이 아는 판 그대로면 write", () => {

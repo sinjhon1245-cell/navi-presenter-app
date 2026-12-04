@@ -1,4 +1,4 @@
-// 내 수업 저장의 데이터 안정성(2026-12-02, docs/DATA-SAFETY.md 3절 S1–S25). Firebase 에뮬레이터(가짜 프로젝트 demo-navi)에서만 돌아요.
+// 내 수업 저장의 데이터 안정성(2026-12-02, docs/DATA-SAFETY.md 3절 S1–S33). Firebase 에뮬레이터(가짜 프로젝트 demo-navi)에서만 돌아요.
 // A: 저장이 끝나기 전에 탭 · 브라우저를 닫거나 새로고침해도 수정이 남아야 해요(이 브라우저의 임시 판 → 다시 열면 계정에 저장)
 // B: 여러 탭 · 기기에서 같은 수업을 고쳐도 조용히 덮지 않아야 해요(거래 안에서 판을 확인하고 저장, 부딪히면 둘 다 남기고 묻기)
 // 고치기 전 앱에서 실패하는 것을 먼저 확인했어요(결과는 PR 설명). 실제 교사 계정 · 운영 데이터는 쓰지 않아요
@@ -6,8 +6,8 @@ import { test, expect } from "@playwright/test";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { watch, fixture, lesson, copyLesson, rowAction } from "./helpers.js";
-import { EMU, PROJECT, PC, needEmulator, email, device, lastingDevice, signIn, pcLinked, uidAfterSignIn } from "./firebase-helpers.js";
+import { watch, fixture, lesson, copyLesson, rowAction, openMore, startFromPrep } from "./helpers.js";
+import { EMU, PROJECT, PC, PHONE, needEmulator, email, device, lastingDevice, signIn, pcLinked, uidAfterSignIn } from "./firebase-helpers.js";
 
 needEmulator();
 test.describe.configure({ timeout: 180000 });
@@ -826,5 +826,314 @@ test("S25 닫히는 탭의 잠금이 아직 풀리지 않았을 때 새 탭이 �
   await expect.poll(() => decks(a.uid), { timeout: 45000 }).toEqual(["S25 수업:2"]);
   await expect.poll(() => pendingItems(b)).toBe(0);
   await expect(conflictPop(b)).toHaveCount(0);
+  expect(real(errors)).toEqual([]);
+});
+
+// 수업 지우기(2026-12-04 최종 검토 B): 지울지 묻는 줄을 연 뒤나 끊긴 채 본 목록에서 지울 때, 그 사이 다른 기기 · 창이 고친 수업을
+// 묻지 않고 지우면 안 돼요. 고치기 전에는 판 확인 없이 지워(끊긴 휴대폰의 지우기는 이어진 뒤 서버에 닿아) 다른 기기의 최신 수정이 함께 사라졌어요
+const delPop = (page) => page.locator('.pop[aria-label="수업 지우기"]');
+const block = /google\.firestore\.v1\.Firestore\/Write|documents:commit/;
+const delYes = (page) => delPop(page).getByRole("button", { name: "지우기", exact: true }).click();
+// 같은 계정으로 로그인한 휴대폰(교사 PC와 같은 주소, 모바일 리모컨이 아닌 수업 준비 화면)의 내 수업 목록
+async function phoneList(browser, errors, who) {
+  const ph = await device(browser, PHONE, errors);
+  await ph.page.goto("/");
+  await signIn(ph.page, who);
+  await ph.page.getByRole("tab", { name: "내 수업" }).click();
+  return ph;
+}
+test("S26 휴대폰이 지울지 묻는 줄을 연 사이 PC가 고쳐 저장하면: ‘지우기’를 눌러도 바로 지우지 않고 다른 곳에서 고쳤다고 물어요", async ({ browser }) => {
+  const errors = [], who = email("s26"), a = await teacher(browser, errors, who);
+  await newLesson(a.page, "S26 수업");
+  await expect.poll(() => decks(a.uid), { timeout: 15000 }).toEqual(["S26 수업:1"]);
+  const ph = await phoneList(browser, errors, who), p = ph.page;
+  await expect(rowOf(p, "S26 수업")).toContainText("1장면", { timeout: 15000 });
+  await rowAction(rowOf(p, "S26 수업"), "삭제");
+  await expect(delPop(p)).toBeVisible();
+  await addScene(a.page);
+  await expect.poll(() => decks(a.uid), { timeout: 15000 }).toEqual(["S26 수업:2"]);
+  // 휴대폰 목록이 새 판을 받은 뒤에 누른 ‘지우기’(묻는 줄은 그 전에 열었어요)
+  await expect(rowOf(p, "S26 수업")).toContainText("2장면", { timeout: 15000 });
+  await delYes(p);
+  await p.waitForTimeout(1500);
+  expect(await decks(a.uid), "PC가 저장한 최신 수업이 남아야 해요").toEqual(["S26 수업:2"]);
+  await expect(delPop(p)).toContainText("다른 기기나 창에서 고친 수업이에요");
+  // 본 뒤에 고른 ‘그래도 지우기’만 지워요
+  await delPop(p).getByRole("button", { name: "그래도 지우기" }).click();
+  await expect.poll(() => decks(a.uid), { timeout: 15000 }).toEqual([]);
+  await expect(rowOf(p, "S26 수업")).toHaveCount(0);
+  expect(real(errors)).toEqual([]);
+});
+
+test("S27 끊긴 휴대폰의 예전 목록에서 지우면: 서버에 닿지 않으면 지우지 못했다고 말하고, 이어진 뒤에도 PC의 최신 수정은 그대로예요", async ({ browser }) => {
+  const errors = [], who = email("s27"), a = await teacher(browser, errors, who);
+  await newLesson(a.page, "S27 수업");
+  await expect.poll(() => decks(a.uid), { timeout: 15000 }).toEqual(["S27 수업:1"]);
+  const ph = await phoneList(browser, errors, who), p = ph.page;
+  await expect(rowOf(p, "S27 수업")).toContainText("1장면", { timeout: 15000 });
+  await ph.ctx.setOffline(true);
+  await addScene(a.page);
+  await expect.poll(() => decks(a.uid), { timeout: 15000 }).toEqual(["S27 수업:2"]);
+  await rowAction(rowOf(p, "S27 수업"), "삭제");
+  await delYes(p);
+  // 끊긴 동안: 지웠다고 하지 않고 지우지 못했다고 말하며, 목록에 남아요
+  await expect(p.getByText("‘S27 수업’을 지우지 못했어요. 인터넷 연결을 확인한 뒤 다시 지워 주세요.")).toBeVisible({ timeout: 40000 });
+  await expect(rowOf(p, "S27 수업")).toHaveCount(1);
+  await expect(p.getByText("‘S27 수업’을 지웠어요")).toHaveCount(0);
+  await ph.ctx.setOffline(false);
+  await p.waitForTimeout(5000);
+  expect(await decks(a.uid), "끊긴 동안 누른 지우기가 이어진 뒤 PC의 최신 수업을 지우면 안 돼요").toEqual(["S27 수업:2"]);
+  await expect(rowOf(p, "S27 수업")).toContainText("2장면", { timeout: 20000 });
+  // 새 판을 본 휴대폰이 다시 고른 지우기는 그대로 지워요
+  await rowAction(rowOf(p, "S27 수업"), "삭제");
+  await delYes(p);
+  await expect.poll(() => decks(a.uid), { timeout: 15000 }).toEqual([]);
+  await expect(rowOf(p, "S27 수업")).toHaveCount(0);
+  expect(real(errors)).toEqual([]);
+});
+
+test("S28 로그인하지 않은 두 탭(이 브라우저에 저장): 앞 탭이 고친 뒤 예전 목록의 탭에서 지워도 묻지 않고 지우지 않아요", async ({ browser }) => {
+  const errors = [], t1 = await device(browser, PC, errors);
+  await t1.page.goto("/");
+  await newLesson(t1.page, "S28 수업");
+  await expect(save(t1.page)).toHaveText("이 브라우저에 저장");
+  const t2 = await newTab(t1.ctx, errors);
+  await t2.getByRole("tab", { name: "내 수업" }).click();
+  await expect(rowOf(t2, "S28 수업")).toContainText("1장면");
+  await addScene(t1.page);
+  await expect(save(t1.page)).toHaveText("이 브라우저에 저장");
+  const stored = () => t1.page.evaluate(() => new Promise((res) => {
+    const r = indexedDB.open("navi-local");
+    r.onsuccess = () => { const g = r.result.transaction("lessons").objectStore("lessons").getAll(); g.onsuccess = () => res(g.result.filter((x) => x.kind === "mine").map((x) => x.title + ":" + ((x.deck && x.deck.pages) || []).length).sort()); };
+    r.onerror = () => res(["열 수 없음"]);
+  }));
+  await expect.poll(stored).toEqual(["S28 수업:2"]);
+  await rowAction(rowOf(t2, "S28 수업"), "삭제");
+  await delYes(t2);
+  await t2.waitForTimeout(1000);
+  expect(await stored(), "앞 탭이 고친 수업이 남아야 해요").toEqual(["S28 수업:2"]);
+  await expect(delPop(t2)).toContainText("다른 기기나 창에서 고친 수업이에요");
+  await delPop(t2).getByRole("button", { name: "그래도 지우기" }).click();
+  await expect.poll(stored).toEqual([]);
+  expect(real(errors)).toEqual([]);
+});
+
+test("S33 이 창에서 고친 직후(그 저장이 아직 가는 중) 지워도: 이 창의 저장으로 보고 묻지 않고 지워요", async ({ browser }) => {
+  const errors = [], a = await teacher(browser, errors, email("s33")), p = a.page;
+  await newLesson(p, "S33 수업");
+  await expect.poll(() => decks(a.uid), { timeout: 15000 }).toEqual(["S33 수업:1"]);
+  await expect(save(p)).toHaveText("계정에 저장");
+  // 0.4초 뒤 나간 저장 거래가 서버 문서를 읽는 요청을 붙잡아 두고(저장이 가는 중), 그 사이에 지우기를 누른 뒤 놓아 줘요
+  let sent = 0, release;
+  const gate = new Promise((r) => { release = r; });
+  await p.route(/documents:batchGet/, async (r) => { sent++; await gate; await r.continue().catch(() => {}); });
+  await addScene(p);
+  // 0.4초 뒤 저장이 나가 서버 문서를 읽으려다 붙잡혀 있어요(아직 ‘저장하는 중’)
+  await p.waitForTimeout(1000);
+  await expect.poll(() => sent).toBeGreaterThan(0);
+  await expect(save(p)).toHaveText("저장하는 중");
+  await p.getByRole("tab", { name: "내 수업" }).click();
+  await rowAction(rowOf(p, "S33 수업"), "삭제");
+  await delYes(p);
+  release();
+  // 붙잡았던 저장이 서버에 닿은 뒤에 지우기가 가요(한 줄로 차례대로)
+  await expect.poll(() => decks(a.uid), { timeout: 20000 }).toEqual([]);
+  await expect(p.getByText("‘S33 수업’을 지웠어요")).toBeVisible();
+  await expect(delPop(p)).toHaveCount(0);
+  await expect(conflictPop(p)).toHaveCount(0);
+  await expect.poll(() => pendingItems(p)).toBe(0);
+  expect(real(errors)).toEqual([]);
+});
+
+// 올린 파일로 만든 수업의 실제 자료 복구(2026-12-04 최종 검토 C). 임시 판에는 수업 글자(파일 id · 쪽 번호 포함)만 있고 파일 원본 · 쪽 그림은
+// 올릴 때 이 브라우저(navi-files-{교사})에 먼저 저장돼요. 제목 · 장면 수만이 아니라 장면마다 그림(파일 내용의 지문) · 순서 · 노트 · 자료,
+// 수업 화면에 실제로 그려지는지까지 같은지 봐요
+const drawnImg = (img) => expect.poll(() => img.evaluate((i) => (i.src.indexOf("blob:") === 0 && i.complete ? i.naturalWidth : 0)).catch(() => 0), { timeout: 20000 }).toBeGreaterThan(0);
+const picHash = (img) => img.evaluate(async (i) => {
+  const b = await (await fetch(i.src)).arrayBuffer();
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b)), (x) => x.toString(16).padStart(2, "0")).join("").slice(0, 16);
+});
+// 수업 준비 화면의 장면마다: 이름 · 노트 · 슬라이드 그림 지문(pics[i]가 false면 그림 없는 장면, '') · 그 장면의 자료(이름) · 파일이 없다는 자료 수
+async function look(page, pics) {
+  const out = [], n = await page.locator(".srow").count();
+  for (let i = 0; i < n; i++) {
+    await page.locator(".srow").nth(i).click();
+    const img = page.locator(".sp-slide .slide.img img");
+    let pic = "";
+    if (pics[i]) { await drawnImg(img); pic = await picHash(img); }
+    else await expect(img).toHaveCount(0);
+    out.push({
+      label: ((await page.locator(".srow").nth(i).locator(".t").textContent()) || "").trim(),
+      notes: await page.locator('textarea[data-k="notes"]').inputValue(),
+      pic,
+      res: (await page.locator(".res-pane .res-row b").allTextContents()).map((s) => s.trim()),
+      gone: await page.locator(".res-pane .file-gone").count()
+    });
+  }
+  return out;
+}
+// 수업 화면(교사 PC가 연 창)에서 장면마다 그려진 그림의 지문(그림 없는 장면은 '', 그 장면의 글자가 보이는지도)
+async function onStage(page, want, errors) {
+  await page.locator(".srow").first().click();
+  const stage = await startFromPrep(page);
+  watch(stage, errors);
+  const img = stage.locator(".stage .slide.img img");
+  for (let i = 0; i < want.length; i++) {
+    if (i) await page.locator('[data-act="next"]').first().click();
+    await expect(page.locator(".js-cur-label").first()).toHaveText(want[i].label);
+    if (want[i].pic) { await drawnImg(img); await expect.poll(() => picHash(img)).toBe(want[i].pic); }
+    else { await expect(img).toHaveCount(0); await expect(stage.locator(".stage")).toContainText(want[i].label); }
+  }
+  return stage;
+}
+async function addPictureTo(page, k) {
+  await page.locator(".srow").nth(k).click();
+  await openMore(page);
+  if (!(await page.locator(".add-form").count())) await page.getByRole("button", { name: "+ 자료" }).click();
+  await page.locator("#res-file").setInputFiles(fixture("picture.png"));
+  await expect(page.locator(".res-pane")).toContainText("picture");
+}
+async function typeNotes(page, k, text) {
+  await page.locator(".srow").nth(k).click();
+  const t = page.locator('textarea[data-k="notes"]');
+  await t.click();
+  await t.fill(text);
+  await t.blur();
+}
+const PPTX_LABELS = ["식물의 한살이", "씨앗은 어떻게 싹이 틀까요?", "오늘 배운 것 정리"];
+
+test("S29 PDF로 만든 수업을 첫 저장 전에 새로고침해도: 장면마다 같은 쪽 그림 · 순서 · 노트 · 자료가 돌아오고 계정에 저장되며, 수업 화면에도 같은 그림이 떠요. 파일이 없는 다른 PC에서는 그렇다고 말해요", async ({ browser }) => {
+  const errors = [], who = email("s29"), a = await teacher(browser, errors, who), p = a.page;
+  await p.route(block, (r) => r.abort());
+  await importAs(p, [named("lesson.pdf", "S29 PDF.pdf")], "S29 PDF", "3장을 올렸어요");
+  await typeNotes(p, 1, "둘째 장 노트");
+  await addPictureTo(p, 0);
+  const pics = [true, true, true], before = await look(p, pics);
+  expect(new Set(before.map((x) => x.pic)).size, "쪽마다 다른 그림").toBe(3);
+  expect(before.map((x) => [x.notes, x.res.join(), x.gone])).toEqual([["", "picture", 0], ["둘째 장 노트", "", 0], ["", "", 0]]);
+  await expect(save(p)).toHaveText("저장 안 됨", { timeout: 20000 });
+  expect(await decks(a.uid)).toEqual([]);
+  // 막힌 채 새로고침: 목록에서 다시 열면 그대로예요(아직 계정에는 없어요)
+  await p.reload();
+  await pcLinked(p);
+  await reopen(p, "S29 PDF", 3);
+  expect(await look(p, pics)).toEqual(before);
+  expect(await decks(a.uid)).toEqual([]);
+  // 이어지면 계정에 저장: 쪽 그림은 파일 id · 쪽 번호로(blob 주소 없이), 노트 · 자료도 그대로
+  await p.unroute(block);
+  await p.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => decks(a.uid), { timeout: 30000 }).toEqual(["S29 PDF:3"]);
+  await expect.poll(() => pendingItems(p)).toBe(0);
+  const d = await deckOf(a.uid, await deckIdOf(a.uid, "S29 PDF"));
+  const fid = d.file.fid;
+  expect(d.file.kind).toBe("pdf");
+  expect(d.pages.map((x) => [x.fid === fid, x.pg, x.notes || ""])).toEqual([[true, 1, ""], [true, 2, "둘째 장 노트"], [true, 3, ""]]);
+  expect(d.res.map((r) => [r.title, r.mt, /^f-/.test(r.fid), r.scene === d.pages[0].id])).toEqual([["picture", "image", true, true]]);
+  expect(JSON.stringify(d)).not.toContain("blob:");
+  // 계정에서 다시 읽어도 같고, 수업 화면에도 장면마다 같은 그림이 그려져요. 그림 자료도 수업 화면에 떠요
+  await p.reload();
+  await pcLinked(p);
+  await reopen(p, "S29 PDF", 3);
+  expect(await look(p, pics)).toEqual(before);
+  const stage = await onStage(p, before, errors);
+  await p.locator('[data-act="prev"]').first().click();
+  await p.locator('[data-act="prev"]').first().click();
+  await expect(p.locator(".js-cur-label").first()).toHaveText(before[0].label);
+  await p.keyboard.press("m");
+  const item = p.locator(".pv-right .item").filter({ hasText: "picture" });
+  await expect(item).toContainText("수업 화면: 그림");
+  await item.getByRole("button", { name: "수업 화면에 띄우기" }).click();
+  await drawnImg(stage.locator(".stage .slide.media img"));
+  // 파일이 없는 다른 PC(같은 계정): 수업 글자는 오지만 그림 · 파일 자료는 없다고 말해요(되는 것처럼 보이지 않게)
+  const b = await teacher(browser, errors, who);
+  await b.page.getByRole("tab", { name: "내 수업" }).click();
+  await expect(rowOf(b.page, "S29 PDF")).toContainText("PDF 원본은 처음 올린 PC에", { timeout: 20000 });
+  await reopen(b.page, "S29 PDF", 3);
+  await expect(b.page.locator(".sp-slide")).toContainText("이 브라우저에 파일이 없어요. 파일을 다시 넣어 주세요.");
+  await expect(b.page.locator(".sp-slide .slide.img img")).toHaveCount(0);
+  await expect(b.page.locator(".res-pane .file-gone")).toHaveCount(1);
+  expect(real(errors)).toEqual([]);
+});
+
+test("S30 PPTX로 만든 수업을 첫 저장 전에 탭을 닫아도: 새 탭이 계정에 저장하고, 장면 순서 · 노트 · ‘글자 화면’ 안내가 그대로이며 수업 화면에 그 장면 글자가 떠요", async ({ browser }) => {
+  const errors = [], a = await teacher(browser, errors, email("s30"));
+  await a.page.route(block, (r) => r.abort());
+  await importAs(a.page, [named("lesson.pptx", "S30 PPTX.pptx")], "S30 PPTX", "3장을 가져왔어요");
+  const pics = [false, false, false], before = await look(a.page, pics);
+  expect(before.map((x) => x.label)).toEqual(PPTX_LABELS);
+  expect(before[0].notes).toBe("씨앗을 직접 보여 주며 시작해요.");
+  await expect(a.page.locator(".words-only")).toContainText("글자 화면 · 원본 디자인 아님");
+  await expect.poll(() => pendingItems(a.page)).toBe(1);
+  await a.page.close();
+  const p = await newTab(a.ctx, errors);
+  await expect.poll(() => decks(a.uid), { timeout: 30000 }).toEqual(["S30 PPTX:3"]);
+  await expect.poll(() => pendingItems(p)).toBe(0);
+  await p.getByRole("tab", { name: "내 수업" }).click();
+  await expect(rowOf(p, "S30 PPTX")).toContainText("PPTX 글자만");
+  await reopen(p, "S30 PPTX", 3);
+  expect(await look(p, pics)).toEqual(before);
+  // 가져오지 않은 것(그림 · 도형 · 글꼴 · 배치)은 계속 그렇다고 말해요
+  await expect(p.locator(".words-only")).toContainText("글자 화면 · 원본 디자인 아님");
+  const d = await deckOf(a.uid, await deckIdOf(a.uid, "S30 PPTX"));
+  expect(d.file.kind).toBe("pptx");
+  expect(d.pages.map((x) => x.label)).toEqual(PPTX_LABELS);
+  await onStage(p, before, errors);
+  expect(real(errors)).toEqual([]);
+});
+
+test("S31 PDF+PPTX를 가져오는 중에 인터넷이 끊겨도: 가져오기는 끝나고 ‘저장 기다리는 중’이라고 말하며, 이어지면 저장되고 쪽 그림 · 순서 · PPTX 노트 · 수업 화면이 그대로예요", async ({ browser }) => {
+  const errors = [], a = await teacher(browser, errors, email("s31")), p = a.page;
+  await p.getByRole("tab", { name: "내 수업" }).click();
+  await p.locator("#pdf-in").setInputFiles([named("lesson.pdf", "S31 함께.pdf"), named("lesson.pptx", "S31 함께.pptx")]);
+  // 읽기 도구(PDF · PPTX)를 받은 뒤, 가져오는 중에 끊겨요
+  await p.waitForFunction(() => !!(window.pdfjsLib && window.JSZip), null, { timeout: 30000 });
+  await a.ctx.setOffline(true);
+  await expect(p.locator(".sbar-title b")).toHaveText("S31 함께", { timeout: 30000 });
+  await expect(p.getByText("PPTX의 발표자 노트를 장마다 붙였어요")).toBeVisible();
+  await expect(save(p)).toHaveText("저장 기다리는 중", { timeout: 20000 });
+  const pics = [true, true, true], before = await look(p, pics);
+  expect(before.map((x) => x.label)).toEqual(PPTX_LABELS);
+  expect(before[0].notes).toBe("씨앗을 직접 보여 주며 시작해요.");
+  expect(new Set(before.map((x) => x.pic)).size).toBe(3);
+  expect(await decks(a.uid)).toEqual([]);
+  await a.ctx.setOffline(false);
+  await expect.poll(() => decks(a.uid), { timeout: 30000 }).toEqual(["S31 함께:3"]);
+  await expect.poll(() => pendingItems(p)).toBe(0);
+  await expect(save(p)).toHaveText("계정에 저장");
+  await p.reload();
+  await pcLinked(p);
+  await reopen(p, "S31 함께", 3);
+  expect(await look(p, pics)).toEqual(before);
+  await onStage(p, before, errors);
+  expect(real(errors)).toEqual([]);
+});
+
+test("S32 저장된 수업에 PDF로 장면을 더한 뒤 저장이 실패하고 새로고침해도: 원래 장면 · 노트 · 자료와 더한 쪽 그림 · 순서가 돌아오고, 이어지면 저장되며 수업 화면에 그려져요", async ({ browser }) => {
+  const errors = [], a = await teacher(browser, errors, email("s32")), p = a.page;
+  await newLesson(p, "S32 기존");
+  await typeNotes(p, 0, "첫 장면 노트");
+  await addPictureTo(p, 0);
+  await expect.poll(async () => { const d = await deckOf(a.uid, await deckIdOf(a.uid, "S32 기존")); return d ? [d.pages[0].notes, d.res.length] : null; }, { timeout: 20000 }).toEqual(["첫 장면 노트", 1]);
+  await expect(save(p)).toHaveText("계정에 저장");
+  await p.route(block, (r) => r.abort());
+  await p.locator("#pdf-add").setInputFiles(named("lesson.pdf", "S32 더함.pdf"));
+  await expect(p.getByText("3장을 장면으로 더했어요")).toBeVisible({ timeout: 30000 });
+  await expect(save(p)).toHaveText("저장 안 됨", { timeout: 20000 });
+  const pics = [false, true, true, true], before = await look(p, pics);
+  expect(before.map((x) => [x.notes, x.res.join()])).toEqual([["첫 장면 노트", "picture"], ["", ""], ["", ""], ["", ""]]);
+  expect(await decks(a.uid)).toEqual(["S32 기존:1"]);
+  await p.reload();
+  await pcLinked(p);
+  await reopen(p, "S32 기존", 4);
+  expect(await look(p, pics)).toEqual(before);
+  expect(await decks(a.uid)).toEqual(["S32 기존:1"]);
+  await p.unroute(block);
+  await p.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => decks(a.uid), { timeout: 30000 }).toEqual(["S32 기존:4"]);
+  await expect.poll(() => pendingItems(p)).toBe(0);
+  await expect(conflictPop(p)).toHaveCount(0);
+  const d = await deckOf(a.uid, await deckIdOf(a.uid, "S32 기존"));
+  expect(d.pages.map((x) => [!!x.fid, x.pg || 0, x.notes || ""])).toEqual([[false, 0, "첫 장면 노트"], [true, 1, ""], [true, 2, ""], [true, 3, ""]]);
+  await onStage(p, before, errors);
   expect(real(errors)).toEqual([]);
 });
