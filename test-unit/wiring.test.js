@@ -24,6 +24,13 @@ describe("index.html과 public/core/", () => {
   it("앱이 꺼내 쓰는 이름은 모두 core에 있어요", () => {
     for (const n of taken) assert.ok(n in C, n);
   });
+  it("index.html이 부르는 core 함수는 모두 꺼내 왔어요(빠지면 누를 때 ReferenceError)", () => {
+    // 주석을 빼고, 다른 객체의 메서드(db.settle( 같은)는 빼고 봐요
+    const code = html.replace(/(^|[^:"'\\])\/\/.*$/gm, "$1");
+    for (const n of Object.keys(C).filter((k) => typeof C[k] === "function")) {
+      if (new RegExp("(?<![.\\w$])" + n + "\\(").test(code)) assert.ok(taken.includes(n), n + "를 부르는데 window.NaviCore에서 꺼내지 않았어요");
+    }
+  });
   it("core로 옮긴 함수를 index.html에 다시 만들지 않아요(같은 로직 두 벌 금지)", () => {
     for (const n of Object.keys(C)) {
       const again = new RegExp("(function\\s+" + n + "\\s*\\(|(const|let|var)\\s+" + n + "\\s*=)");
@@ -35,5 +42,16 @@ describe("index.html과 public/core/", () => {
       const src = read("../public/core/" + f).split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
       for (const bad of ["document.", "window.", "localStorage", "indexedDB", "fetch(", "render(", "navigator."]) assert.equal(src.includes(bad), false, f + ": " + bad);
     }
+  });
+});
+
+describe("내 수업 id(2026-12-03, docs/DATA-SAFETY.md)", () => {
+  it("새 수업 id는 newMineId 한 곳에서만 만들고, 만든 id는 모두 첫 저장에서 새 수업(mineNew)이에요", () => {
+    const def = html.match(/const newMineId = \(\) => \{([^\n]*)\};/);
+    assert.ok(def, "newMineId가 있어요");
+    assert.match(def[1], /mineNew\.add\(id\)/, "만든 id를 바로 새 수업으로 표시해요(빠지면 파일로 만든 수업의 첫 저장을 ‘지운 수업’으로 봐요)");
+    assert.ok(html.indexOf("const mineNew = new Set()") < html.indexOf("const newMineId"), "mineNew를 newMineId보다 먼저 만들어요");
+    const code = html.replace(/(^|[^:"'\\])\/\/.*$/gm, "$1");
+    assert.equal((code.match(/"m-" \+/g) || []).length, 1, "‘m-’ id를 만드는 곳은 newMineId 하나예요");
   });
 });

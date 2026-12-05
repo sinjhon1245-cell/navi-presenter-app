@@ -3,6 +3,7 @@
 import "../public/core/media.js";
 import "../public/core/deck.js";
 import "../public/core/slide-match.js";
+import "../public/core/mine-sync.js";
 
-export const CORE_FILES = ["media.js", "deck.js", "slide-match.js"];
+export const CORE_FILES = ["media.js", "deck.js", "slide-match.js", "mine-sync.js"];
 export const C = globalThis.NaviCore;
