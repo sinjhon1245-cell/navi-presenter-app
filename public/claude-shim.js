@@ -326,10 +326,10 @@
     // db.append(…)로 만든 값은 서버에서 배열 끝에 덧붙여요(arrayUnion). 두 기기가 같은 순간 눌러도 둘 다 남아요
     const prep = (o) => {
       const out = {};
-      Object.keys(o).forEach((k) => { const v = o[k]; out[k] = v && v.__append ? F.arrayUnion.apply(null, v.__append.map((x) => pack(x, true))) : pack(v, false); });
+      Object.keys(o).forEach((k) => { const v = o[k]; out[k] = v && v.__append ? F.arrayUnion.apply(null, v.__append.map((x) => pack(x, true))) : v && v.__delete === true ? F.deleteField() : pack(v, false); });
       return out;
     };
-    // 따라가는 기기(휴대폰)의 조작은 ‘조건부’로 보내요(update(p, { base })):
+    // 따라가는 기기(휴대폰)의 조작은 ‘조건부’로 보내요(update(p, { base }) 또는 update(p, { when })):
     // - 서버의 지금 값이 base와 같을 때만(그 사이 교사 PC가 바꿨으면 버려요)
     // - 누른 뒤 STALE_MS 안에만(보내는 길이 끊겼다 이어져도 오래된 조작이 뒤늦게 적용되지 않게)
     // 그래서 Firestore의 ‘끊긴 동안 모아 두었다 나중에 보내기’를 쓰지 않는 거래(transaction)로 보내고, 누른 차례대로 하나씩 보내요.
@@ -337,7 +337,9 @@
     const STALE_MS = 3000;
     const stale = (why) => Object.assign(new Error(why), { code: "stale" });
     let line = Promise.resolve();
-    function guarded(ref, p, base, merge) {
+    // when(d): base보다 자세한 조건이에요(서버 문서를 풀어서 봐요). 휴대폰의 조작이 써요: 같은 장면 방문이고, 이 조작이 바꾸는 칸이
+    // 휴대폰이 본 그대로인지(docs/CLASS-CLOCK.md 10). 거짓이면 base가 다를 때처럼 버려요("moved")
+    function guarded(ref, p, base, merge, when) {
       const t0 = Date.now();
       const late = () => Date.now() - t0 > STALE_MS;
       const run = () => F.runTransaction(fb.fs, async (tx) => {
@@ -346,7 +348,7 @@
         if (late()) throw stale("late");
         const d = s.exists() ? s.data() : null;
         if (merge) { tx.set(ref, prep(p), { merge: true }); return; }
-        if (!d || Object.keys(base).some((k) => (d[k] === undefined ? null : d[k]) !== base[k])) throw stale("moved");
+        if (!d || Object.keys(base).some((k) => (d[k] === undefined ? null : d[k]) !== base[k]) || (when && !when(unpack(d)))) throw stale("moved");
         tx.update(ref, prep(p));
       }, { maxAttempts: 2 });
       // 답이 없는 채로 멈춰도 화면은 기다리지 않아요(그 거래는 위의 시간 확인 때문에 늦게 적용되지 않아요)
@@ -362,7 +364,7 @@
       return {
         onSnapshot: (cb, err) => F.onSnapshot(ref, { includeMetadataChanges: true }, (s) => cb(snap(s)), (e) => { denied(e); if (err) err(e); }),
         set: (o) => counted(() => F.setDoc(ref, prep(o))),
-        update: (p, opts) => counted(() => (opts && opts.base ? guarded(ref, p, opts.base) : F.updateDoc(ref, prep(p)))),
+        update: (p, opts) => counted(() => (opts && (opts.base || opts.when) ? guarded(ref, p, opts.base || {}, false, opts.when) : F.updateDoc(ref, prep(p)))),
         // 같은 방식(몇 초 안에만, 누른 차례대로)으로 문서에 덧써요: PIN 휴대폰의 ‘명령’(cmds/{휴대폰})
         put: (p) => counted(() => guarded(ref, p, {}, true)),
         delete: () => counted(() => F.deleteDoc(ref))
@@ -412,6 +414,10 @@
     function held(me, list, o) {
       writes += list.length; window.__naviWrites = writes;
       return F.runTransaction(fb.fs, async (tx) => {
+        // 맞춰 볼 문서는 hub와 함께 읽기 시작해요. 차례로 읽으면 PC의 쓰기마다 서버 왕복이 하나 늘어, PC가 띄우고 내린 것이
+        // 휴대폰에 늦게 닿아요(docs/CLASS-CLOCK.md 10-1 · 10-3). 읽는 문서 · 판정은 같아요
+        const early = {};
+        for (const w of list) if (w.merge && !(w.path in early)) { early[w.path] = tx.get(F.doc(fb.fs, base + w.path)); early[w.path].catch(() => {}); }
         const h = await readHub(tx);
         if (!h.exists() || h.data().pc !== me) throw nope("lost");
         if (o && o.req) {
@@ -424,8 +430,34 @@
           if (o.until && Date.now() > o.until) throw nope("late");
         }
         if (o && o.calm && await running(tx, o.calm)) throw nope("live");
-        list.forEach((w) => { const ref = F.doc(fb.fs, base + w.path); if (w.op === "set") tx.set(ref, prep(w.data)); else tx.update(ref, prep(w.data)); });
+        // merge(서버의 지금 문서) → { op, data } 또는 { skip }: 끊긴 동안 쌓인 PC 쓰기를 서버의 지금 수업과 맞춰 봐요(수업 시계, docs/CLASS-CLOCK.md).
+        // 읽기는 쓰기보다 먼저라서 문서마다 한 번 읽고, 앞 쓰기의 결과를 이 안에서 이어 붙여 다음 쓰기가 봐요. 거래가 다시 돌면 같은 함수를 다시 불러요(순수 함수)
+        const cur = {};
+        for (const p of Object.keys(early)) { const s = await early[p]; cur[p] = s.exists() ? unpack(s.data()) : null; }
+        return list.map((w) => {
+          const ref = F.doc(fb.fs, base + w.path);
+          let op = w.op, data = w.data, kept = "", lost = null;
+          if (w.merge) {
+            const r = w.merge(cur[w.path]) || { skip: "skip" };
+            if (r.skip) return { skip: r.skip, kept: r.kept || "", lost: r.lost || null };
+            op = r.op; data = r.data; kept = r.kept || ""; lost = r.lost || null;
+            cur[w.path] = op === "set" ? Object.assign({}, data) : cur[w.path] && applied(cur[w.path], data);
+          }
+          if (op === "set") tx.set(ref, prep(data)); else tx.update(ref, prep(data));
+          return { op, data, kept, lost };
+        });
       }, { maxAttempts: 4 });
+    }
+    // 이 거래 안에서 앞 쓰기가 남긴 모양(arrayUnion은 같은 값이 없을 때만 덧붙여요)
+    function applied(d, p) {
+      const o = Object.assign({}, d);
+      Object.keys(p).forEach((k) => {
+        const v = p[k];
+        if (v && v.__append) { const a = Array.isArray(o[k]) ? o[k].slice() : []; v.__append.forEach((x) => { if (!a.some((y) => JSON.stringify(y) === JSON.stringify(x))) a.push(x); }); o[k] = a; }
+        else if (v && v.__delete === true) delete o[k];
+        else o[k] = v;
+      });
+      return o;
     }
     // 휴대폰이 요청을 기다리다 그만둘 때: PC의 답이 먼저 왔으면 그 답을, 아니면 요청을 서버에서 지워요. 거래 하나라서 PC의 승인(held의 req)과
     // 둘 중 하나만 일어나요. live: 서버가 아는 지금 상태(수업이 진행 중인지). 답을 놓쳤어도 실제로 시작된 수업을 실패로 말하지 않게 봐요
