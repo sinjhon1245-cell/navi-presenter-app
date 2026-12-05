@@ -2327,13 +2327,19 @@ button.pchip { cursor: pointer; font-family: inherit; }
         if (isHub()) sendOwn(sessionPath(), "update", out, p, before);
         else if (pinDevice()) sendCmds(p, add, before);
         else {
-          // a phone's tap counts only on the class as the server last showed it, and only within a few seconds of the tap:
+          // a phone's tap counts only on the class it was made on, and only within a few seconds of the tap:
           // one that could not go is dropped (never applied late after a cut), and the phone shows the class as it is.
+          // 'The class it was made on' is the rule a late PC write follows (ownMerge): the same class, the same visit of the same scene,
+          // what the tap changes still as the phone saw it (or already what it makes), and nothing the phone did not see newly put over the slide.
+          // The whole class's at was the test before, so a PC light, or a picture shown and closed again, dropped the tap (2026-12-05, docs/CLASS-CLOCK.md 10).
           // A light or a question note only adds to a list, so it needs no 'unchanged' check (the PC pressing at the same moment both count)
           const mine = { p }, addsOnly = !!add && Object.keys(p).every((k) => k === "at" || k in add);
+          const rests = (d) => !!d.started && !d.ended && d.t0 === before.t0 && sceneKey(d) === sceneKey(before) &&
+            Object.keys(p).every((k) => k === "at" || (!!add && k in add) || sameVal(d[k], before[k]) || sameVal(d[k], p[k])) &&
+            ONTV.every((k) => k in p || sameVal(d[k], before[k]) || d[k] == null);
           steer.push(mine);
-          refS.update(out, { base: addsOnly ? {} : { at: before.at === undefined ? null : before.at } }).then(() => { steer = steer.filter((x) => x !== mine); }, () => {
-            steer = []; unsentAt = Date.now();
+          refS.update(out, addsOnly ? { base: {} } : { when: rests }).then(() => { steer = steer.filter((x) => x !== mine); }, (e) => {
+            steer = []; unsentAt = Date.now(); unsentWhy = e && e.message === "moved" ? "moved" : "";
             liveS = S = Object.assign(blankS(), clone(srvS || blankS()));
             render(); setTimeout(render, 4200);
           });
@@ -2371,7 +2377,11 @@ button.pchip { cursor: pointer; font-family: inherit; }
     if (!ops.length || !refCmd || !hub || !hub.run) return;
     // what the phone saw from the server, before its own taps still on their way
     const base = srvS && srvS.at !== undefined ? srvS.at : null;
-    ops.forEach((o) => { cmdN = Math.max(cmdN + 1, Date.now()); Object.assign(o, { n: cmdN, at: now(), base, id: o.id || before.cur || null }); });
+    // a move or a video ask also says which visit of which scene the phone saw and what was over the slide then (k · w), so the PC can take it
+    // on its own class as it is now, not only on the same at (applyCmd, docs/CLASS-CLOCK.md 10)
+    const k = sceneKey(before), w = {};
+    ONTV.forEach((x) => { w[x] = before[x] == null ? null : before[x]; });
+    ops.forEach((o) => { cmdN = Math.max(cmdN + 1, Date.now()); Object.assign(o, { n: cmdN, at: now(), base, id: o.id || before.cur || null }, o.op === "go" || o.op === "vid" ? { k, w } : {}); });
     const mine = { p, first: ops[0].n, n: ops[ops.length - 1].n };
     steer.push(mine);
     cmdQ = cmdQ.concat(ops).slice(-10);
@@ -2410,10 +2420,13 @@ button.pchip { cursor: pointer; font-family: inherit; }
     // A quick second tap may have seen any step of those commands, so every step of the chain counts, as long as the chain is still the latest thing that happened
     const at = liveS.at === undefined ? null : liveS.at, chain = cmdChain[phone], going = !!chain && chain.after === at;
     const moved = c.base !== at && !(going && chain.seen.includes(c.base));
+    // rests: a move or a video ask made on this same visit of this scene, with nothing the phone did not see newly over the slide
+    // (a light, or a picture shown and closed again on this PC, does not make it stale; the rule a late PC write follows, ownMerge)
+    const rests = typeof c.k === "string" && c.k === sceneKey(S) && !!c.w && typeof c.w === "object" && ONTV.every((x) => S[x] == null || sameVal(S[x], c.w[x]));
     const mark = () => { cmdChain[phone] = { seen: (going ? chain.seen : [at]).concat(S.at).slice(-20), after: S.at }; return true; };
     switch (c.op) {
       case "go":
-        if (moved || typeof c.v !== "string" || !pageById(c.v) || c.v === S.cur) return false;
+        if ((moved && !rests) || typeof c.v !== "string" || !pageById(c.v) || c.v === S.cur) return false;
         { const t = stamp(); patchS({ log: leave(t), cur: c.v, enteredAt: t, tv: null, blank: null, tool: S.tool && S.tool.kind === "timer" ? S.tool : null }); }
         return mark();
       case "signal": {
@@ -2433,7 +2446,7 @@ button.pchip { cursor: pointer; font-family: inherit; }
         patchS(c.v === null ? { tv: null } : { tv: c.v, used: S.used.includes(c.v) ? S.used : S.used.concat([c.v]) });
         return mark();
       case "vid":
-        if (moved || typeof c.v !== "string" || c.v !== vidFirst(S)) return false;
+        if ((moved && !rests) || typeof c.v !== "string" || c.v !== vidFirst(S)) return false;
         patchS({ vid: { k: c.v, at: now() } });
         return mark();
       case "blank":
@@ -6346,7 +6359,7 @@ button.pchip { cursor: pointer; font-family: inherit; }
         (frozen() ? '<div class="warn-note" role="status">연결이 끊겼어요. 다시 연결되면 지금 장면으로 맞춰요. 그동안은 넘기거나 누를 수 없어요.</div>'
           : clkWaiting() ? clkNote()
           : endNote() ? '<div class="warn-note end-note" role="status">' + esc(endNote()) + "</div>"
-          : Date.now() - unsentAt < 4000 ? '<div class="warn-note" role="status">' + (unsentWhy === "wait" ? "교사 PC가 응답하지 않아요" : unsentWhy === "no" ? "PC가 받지 않았어요(그 사이 수업이 바뀌었어요)" : "보내지 못했어요") + ". 지금 장면을 보고 다시 눌러 주세요.</div>" : "") +
+          : Date.now() - unsentAt < 4000 ? '<div class="warn-note" role="status">' + (unsentWhy === "wait" ? "교사 PC가 응답하지 않아요" : unsentWhy === "no" ? "PC가 받지 않았어요(그 사이 수업이 바뀌었어요)" : unsentWhy === "moved" ? "그 사이 수업이 바뀌었어요" : "보내지 못했어요") + ". 지금 장면을 보고 다시 눌러 주세요.</div>" : "") +
         (endAsk ? endConfirm() : "") + sugPanel() + signalRow(true) + '<div class="nav-row">' + navButtons(true) + "</div></div></div></div>";
   }
   // the way from the record sheet to the records (2026-11-16): the main button, and only for a record that is really kept here.
