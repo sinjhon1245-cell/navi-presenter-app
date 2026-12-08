@@ -436,6 +436,36 @@ test("수업 중 PIN 바꾸기: 막혀 있고 서버 거래도 거절해요. 수
   expect(real(errors)).toEqual([]);
 });
 
+// CI에서 본 실패(2026-12-05, #9): 서버가 느리면 수업을 끝낸 바로 뒤 PIN 바꾸기 거래가 ‘끝내기’ 쓰기보다 먼저 세션을 읽어
+// ‘수업 중에는 PIN을 바꿀 수 없어요’로 거절됐어요. 이 PC가 보낸 쓰기가 다 닿은 뒤에 바꿔요(docs/DATA-SAFETY.md 9-1)
+test("수업을 끝낸 바로 뒤 PIN 바꾸기: 서버가 느려도 ‘수업 중’이라고 거절하지 않고, 끝내기가 닿은 뒤 바뀌어요", async ({ browser }) => {
+  const errors = [], who = email("teacher");
+  const a = await teacherReady(browser, errors, who);
+  await startClass(a, errors);
+  const pin = await a.page.evaluate(async () => { const db = await window.claude.use("db"); return new Promise((res) => { const off = db.doc("lessons/settings").onSnapshot((s) => { if (s.exists) { off(); res(s.data().pin); } }); }); });
+  for (let i = 1; i < LABELS.length; i++) { await nextBtn(a.page).click(); await expect(stageLabel(a.stage)).toHaveText(LABELS[i]); }
+  // 이제부터 이 PC의 서버 요청(거래의 읽기 · 쓰기)을 하나마다 0.7초 늦춰요. 끝내기 · 새 수업 준비 쓰기가 가는 중에 PIN 바꾸기를 눌러요
+  const SLOW = 700;
+  await a.page.route(/documents:(commit|batchGet|beginTransaction|rollback)/, async (route) => { await new Promise((r) => setTimeout(r, SLOW)); await route.continue().catch(() => {}); });
+  await finishLesson(a.page);
+  await expect.poll(async () => (await localRecords(a.page)).length).toBe(1);
+  await a.page.getByRole("button", { name: "새 수업 준비" }).click();
+  await a.page.locator('[data-act="reset"]').click();
+  await a.page.getByRole("tab", { name: "발표 설정" }).click();
+  const btn = a.page.getByRole("button", { name: "PIN 바꾸기" });
+  await expect(btn).toBeEnabled();
+  await btn.click();
+  await expect(a.page.locator('[data-act="new-pin"]')).toHaveText("PIN 바꾸는 중…");
+  // 거래 셋(끝내기 · 새 수업 준비 · PIN)이 차례로 가요. 거래마다 늦춘 요청이 서너 개라서, 늦춘 만큼(0.7초 × 요청 수)을 넉넉히 기다려요
+  await expect.poll(async () => field(await adminDoc("teachers/" + a.uid + "/lessons/settings"), "pin"), { timeout: 30000 }).not.toBe(pin);
+  await expect(btn).toBeEnabled();
+  await expect(a.page.locator(".pin-lock")).toHaveCount(0);
+  const s = await adminDoc("teachers/" + a.uid + "/sessions/s" + pin);
+  expect(s, "지난 PIN의 세션 문서는 그대로예요").not.toBeNull();
+  expect((await localRecords(a.page)).length, "기록은 그대로예요").toBe(1);
+  expect(real(errors)).toEqual([]);
+});
+
 test("다른 PC에서는 PIN을 바꿀 수 없어요(수업을 맡은 기기에서 바꿔요)", async ({ browser }) => {
   const errors = [], who = email("teacher");
   const a = await device(browser, PC, errors);

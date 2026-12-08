@@ -1430,11 +1430,13 @@ button.pchip { cursor: pointer; font-family: inherit; }
 <script src="core/media.js"></script>
 <script src="core/deck.js"></script>
 <script src="core/slide-match.js"></script>
+<script src="core/mine-sync.js"></script>
 <script>
 (function () {
   "use strict";
   // 화면과 상관없는 로직은 public/core/*.js에 있어요(위에서 먼저 불러요, 단위 시험 test-unit/). 같은 함수를 여기에 다시 만들지 않아요
-  const { STAGES, stageOf, textOf, heuristic, fidsOf, ytId, ytStart, safeUrl, isPptxFile, isPdfFile, askPair, pairCheck, fewPages, pairWhy, pairAskWhy, askRows, numOnly, sceneNames, pageLines } = window.NaviCore;
+  const { STAGES, stageOf, textOf, heuristic, fidsOf, ytId, ytStart, safeUrl, isPptxFile, isPdfFile, askPair, pairCheck, fewPages, pairWhy, pairAskWhy, askRows, numOnly, sceneNames, pageLines,
+    bodyOf, bodyHash, sameBody, verOf, decide, decideDel, nextAt, journalKey, pageOfKey, entryKey, readJournal, putEntry, markSent, settle, dropEntry, adoptJournal, isOld } = window.NaviCore;
   // the address this page is served from (QR for the phone points here)
   const PAGE_URL = location.origin + location.pathname;
   const PDFJS = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
@@ -1564,8 +1566,9 @@ button.pchip { cursor: pointer; font-family: inherit; }
   let rowMenu = null, acctOpen = false;
   // my lessons (2026-11-11, docs/MY-LESSONS.md). MINE: what the active store holds (the account when the teacher PC is signed in, else this browser).
   // localMine: this browser's rows (kept even after moving into the account). mineSeen: the list has arrived. mineBase: what was last saved, per lesson.
-  // mineAsk: an open · new · copy waiting for '그래도 바꾸기'. mineDel: the lesson whose delete is being confirmed
-  let MINE = [], localMine = [], mineSeen = false, mineMsg = "", mineNote = "", mineErr = false, mineAsk = null, mineDel = null;
+  // mineAsk: an open · new · copy waiting for '그래도 바꾸기'. mineDel: the lesson whose delete is being confirmed,
+  // mineDelSeen: the version the teacher saw when asking (only that one is deleted), mineDelCur: a newer version another window or device saved (asked again)
+  let MINE = [], localMine = [], mineSeen = false, mineMsg = "", mineNote = "", mineErr = false, mineAsk = null, mineDel = null, mineDelSeen = null, mineDelCur = null;
   const mineBase = {};
   let resetAsk = null, keepMine = true, qOpen = false, qDraft = "", toolsOpen = false, moreOpen = false;
   let localOK = null, uploadOrig = null, resPv = null;
@@ -1838,7 +1841,7 @@ button.pchip { cursor: pointer; font-family: inherit; }
     };
     tabsBus.postMessage({ who: tabId });
   } catch (e) { tabsBus = null; }
-  setTimeout(() => { tabsHeard = true; ctlEval(); }, 300);
+  setTimeout(() => { tabsHeard = true; ctlEval(); jrnRestore(); }, 300);
   window.addEventListener("pagehide", () => { try { if (tabsBus) tabsBus.postMessage({ gone: tabId }); } catch (e) {} });
   // what this screen shows as the class: a PC that does not hold it prepares on its own, and the class stays with the PC that holds it
   const shownS = () => !guardOn() || !isHub() || ctl === "mine" ? liveS : blankS();
@@ -1984,9 +1987,14 @@ button.pchip { cursor: pointer; font-family: inherit; }
     else if (ctl === "free") wantHub().catch(() => {});
   }
   function ownKick() { if (ownBusy) return; ownBusy = true; Promise.resolve().then(ownPump); }
+  // ownIdle: until the writes already on their way have had the server's answer. A PIN change right after ending a class waits here, or the
+  // server would still see the class running (the end not there yet) and refuse it (control.spec.js, docs/DATA-SAFETY.md 9-1)
+  let ownWait = [];
+  const ownIdle = () => ownBusy ? new Promise((res) => ownWait.push(res)) : Promise.resolve();
+  function ownStop() { ownBusy = false; const w = ownWait; ownWait = []; w.forEach((f) => f()); }
   function ownPump() {
     clearTimeout(ownTimer);
-    if (!ownQ.length || ctl !== "mine" || !guardOn()) { ownBusy = false; return; }
+    if (!ownQ.length || ctl !== "mine" || !guardOn()) { ownStop(); return; }
     ownBusy = true;
     const part = ownQ.slice(0, ownSolo ? 1 : 30);
     db.held(tabId, part).then(() => {
@@ -1995,7 +2003,7 @@ button.pchip { cursor: pointer; font-family: inherit; }
       ownSolo = false; ownPump();
     }, (e) => {
       const c = e && e.code;
-      ownBusy = false;
+      ownStop();
       if (c === "lost") { lostHub(); return; }
       if (c === "hub-denied") { hubOff = true; ownFlush(); render(); return; }
       if (OWN_RETRY.includes(c)) { ownTimer = setTimeout(ownKick, 2000); return; }
@@ -2093,6 +2101,8 @@ button.pchip { cursor: pointer; font-family: inherit; }
   // the PIN moves only between classes. The server is asked first (this window still holds the class, and no class runs on this PIN),
   // and only then does anything change here. The old PIN's class document and the records stay as they are
   const PIN_LIVE = "수업 중에는 PIN을 바꿀 수 없어요. 수업을 끝낸 뒤 바꿔 주세요.";
+  // this window ended the class, but the server has not taken the end yet (a write that failed and waits to go again)
+  const PIN_WAIT = "수업을 끝낸 것이 아직 저장되지 않았어요. 잠시 뒤 다시 눌러 주세요.";
   let pinTry = "";
   const pinLock = () => liveClass() ? PIN_LIVE : guardOn() && isHub() && ctl === "other" ? "PIN은 수업을 맡은 기기에서 바꿔요." : pinTry;
   function changePin() {
@@ -2298,7 +2308,18 @@ button.pchip { cursor: pointer; font-family: inherit; }
     return {
       all: (store) => run(store, "readonly", (s) => s.getAll()),
       put: (store, v) => run(store, "readwrite", (s) => s.put(clone(v))),
-      del: (store, id) => run(store, "readwrite", (s) => s.delete(id))
+      del: (store, id) => run(store, "readwrite", (s) => s.delete(id)),
+      // read · compare · write in one readwrite transaction (another tab cannot slip in between). fn(row or null) → { put? | del?, result }
+      swap: (store, id, fn) => open().then((d) => new Promise((res, rej) => {
+        const tx = d.transaction(store, "readwrite"), s = tx.objectStore(store);
+        let out = {}, bad = null;
+        const g = s.get(id);
+        g.onsuccess = () => {
+          try { out = fn(g.result || null) || {}; if (out.put) s.put(clone(out.put)); else if (out.del) s.delete(id); } catch (e) { bad = e; try { tx.abort(); } catch (x) {} }
+        };
+        tx.oncomplete = () => res(out.result);
+        tx.onerror = tx.onabort = () => rej(bad || tx.error || new Error("aborted"));
+      }))
     };
   };
   const local = storeOf(() => mineKey("navi-local")), noAccount = storeOf(() => "navi-local");
@@ -2474,31 +2495,205 @@ button.pchip { cursor: pointer; font-family: inherit; }
   // an example as lessons.js wrote it is read only; '수정해서 사용하기' copies it into my lessons, and the copy is free to change
   const ro = () => D.kind === "example";
   const mineAcct = () => !!(db && db.account && !db.account.device && isHub());
-  const newMineId = () => { const a = new Uint8Array(8); crypto.getRandomValues(a); return "m-" + Array.from(a, (x) => x.toString(16).padStart(2, "0")).join(""); };
+  // a lesson id made here is a new lesson until its first save is confirmed (mineNew): its first save expects nothing on the server, so
+  // no way of making a lesson (새 수업 · 복제 · 예시 복제 · 파일 · 충돌의 새 수업) can have it taken for a lesson deleted elsewhere
+  const mineNew = new Set();
+  const newMineId = () => { const a = new Uint8Array(8); crypto.getRandomValues(a); const id = "m-" + Array.from(a, (x) => x.toString(16).padStart(2, "0")).join(""); mineNew.add(id); return id; };
   const MINE_KEYS = ["v", "kind", "myId", "key", "oldKeys", "from", "title", "tag", "grade", "subject", "total", "pages", "res", "prep", "srcLink", "file"];
   // the words of a lesson as kept: a file added in this window is never stored, so its link goes (the same as the run copy)
   const mineBody = (d) => { const w = wordsOnly(d), o = {}; MINE_KEYS.forEach((k) => { if (w[k] !== undefined) o[k] = w[k]; }); return o; };
   const mineRow = (id, d, where) => ({ id, at: d.at || 0, made: d.made || d.at || 0, title: d.title || "새 수업", grade: d.grade || null, subject: d.subject || "", from: d.from || "",
-    n: (d.pages || []).length, mins: (d.pages || []).reduce((a, p) => a + (p.min || 0), 0), deck: mineBody(Object.assign({}, d, { v: V, kind: "mine", myId: id, key: d.key || "mine:" + id })), where });
+    n: (d.pages || []).length, mins: (d.pages || []).reduce((a, p) => a + (p.min || 0), 0), deck: mineBody(Object.assign({}, d, { v: V, kind: "mine", myId: id, key: d.key || "mine:" + id })), where,
+    // the version this row is (the account's — or this browser's — copy as it was read): what a save checks against
+    ver: verOf(d) });
   const sortMine = () => MINE.sort((a, b) => b.at - a.at);
-  function putMine(d) {
-    const id = d.myId, body = mineBody(d), at = Date.now(), had = MINE.find((x) => x.id === id), made = (had && had.made) || at;
-    MINE = [mineRow(id, Object.assign({}, body, { at, made }), mineAcct() ? "acct" : "local")].concat(MINE.filter((x) => x.id !== id));
-    sortMine();
-    mineBase[id] = JSON.stringify(body);
-    const put = mineAcct() ? db.doc("decks/" + id).set(Object.assign({}, body, { at, made }))
-      : local.put("lessons", { id, at, made, kind: "mine", title: body.title, grade: body.grade || null, subject: body.subject || "", from: body.from || "", deck: body });
-    // on its way until the account (or this browser) answers; the bar says '저장하는 중' till then (docs/STABILITY.md 2-1)
+  // ---------- saving my lessons safely (2026-12-02, docs/DATA-SAFETY.md) ----------
+  // 1. Every change, and every keystroke in a lesson field (fieldDeck), first goes to this browser's spare copy: localStorage, written at once
+  //    (synchronously), per account · per open page (journalKey: each page writes only its own key) · per lesson. A window closed or reloaded
+  //    before the save is answered loses nothing. Only the lesson's words go there (files stay in IndexedDB, by id).
+  //    The spare copy is only for getting words back: what is saved is the account's copy (or, without an account, this browser's lesson store).
+  // 2. The account copy is written in one transaction that reads the server's document and writes only when it is a version this window knows
+  //    (at + a fingerprint of the words, decide): another window's, another PC's or an older app's newer version is never overwritten.
+  //    With no account the same check runs in one IndexedDB transaction (local.swap).
+  // 3. The spare copy goes only after the server has confirmed the save (settle). A clash keeps both and asks the teacher (mineClash).
+  const mineKnown = {}, mineEdit = {};
+  // mineClashes: saves that met a version this window does not know (shown one at a time: mineShow; mineHush = '나중에' for this page)
+  let jrnErr = false, mineClashes = [], mineShow = "", mineHush = false, mineDrop = "", mineLeave = false, mineLeaveDrop = false, mineRetryT = null, mineRetryN = 0, jrnDone = false, jrnBusy = false;
+  let mineLine = Promise.resolve();
+  // this page's own spare copy. localStorage's read → change → write is not one step across tabs (two tabs sharing one key lose each
+  // other's writes), so each page has a key of its own, with a new id each time the page opens: only this page writes it. While the page
+  // is open it holds a Web Lock of the same name, so no other page takes its copy over (jrnAdopt). Without Web Locks (an old browser,
+  // or a page not served over https) the window's id is used: a reload finds its words again, a closed window's are left where they are
+  const pageLocks = !!(window.isSecureContext && navigator.locks && navigator.locks.request);
+  const jrnPage = rid().slice(0, 16);
+  const jrnId = () => pageLocks ? jrnPage : tabId;
+  if (pageLocks) navigator.locks.request("navi-mine~" + jrnPage, () => new Promise(() => {})).catch(() => {});
+  const jrnKey = () => journalKey(ownerTag, jrnId());
+  const jrnRead = () => { try { return readJournal(localStorage.getItem(jrnKey())); } catch (e) { return readJournal(null); } };
+  // every spare copy of this account in this browser (one per page); another account's, or the one before signing in, is never listed
+  const jrnKeys = () => { const out = []; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (pageOfKey(ownerTag, k)) out.push(k); } } catch (e) {} return out; };
+  // written at once. A full (or blocked) store keeps what it had — nothing is removed to make room — and the screen says so,
+  // until a spare copy is written again (emptying the list needs no room, so it does not count)
+  function jrnWrite(j) {
+    let ok = true, wrote = false;
+    try {
+      if (Object.keys(j.items).length) { localStorage.setItem(jrnKey(), JSON.stringify(j)); wrote = true; }
+      else localStorage.removeItem(jrnKey());
+    } catch (e) { ok = false; }
+    if (!ok && !jrnErr) { jrnErr = true; render(); }
+    else if (wrote && jrnErr) { jrnErr = false; render(); }
+    return ok;
+  }
+  const jrnCount = () => jrnKeys().reduce((n, k) => { try { return n + Object.keys(readJournal(localStorage.getItem(k)).items).length; } catch (e) { return n; } }, 0);
+  // the lesson this window would save (what saveMineSoon always checked): a lesson of my own, not deleted, on a teacher PC, not a preview,
+  // and not the lesson another PC is teaching right now (that one keeps the words that PC has)
+  const mineSavable = (d) => !!(d && d.kind === "mine" && d.myId && !mineGone.has(d.myId) && !(db && !isHub()) && !rehearsing
+    && !(guardOn() && ctl === "other" && liveClass() && srvDeck && srvDeck.myId === d.myId));
+  // the versions of this lesson this window knows: what it last confirmed or opened, else the list row from the account (or this browser)
+  function knownOf(id) {
+    if (mineKnown[id]) return mineKnown[id];
+    const r = MINE.find((x) => x.id === id);
+    return r && r.ver ? [r.ver] : [];
+  }
+  // a lesson field typed in and not left yet: the screen's lesson (D) takes its words only when the field is left (change), but every
+  // spare copy and save of that lesson made meanwhile (a retry, the save on pagehide) carries them, so the words before never go over them
+  let mineTyping = null;
+  function withTyping(d) {
+    const w = mineTyping, t = w && d === D && isMine() && D.myId === w.lesson && !ro() ? document.getElementById(w.id) : null;
+    return (t && lessonField(t) && fieldDeck(t, false)) || d;
+  }
+  // 1. the spare copy, written at once (only once the account is known: before that this window does not know whose copy it would be)
+  function jrnPut(d) {
+    d = withTyping(d);
+    if (!storeOk || !mineSavable(d)) return;
+    const id = d.myId, now = Date.now(), body = mineBody(d), j = jrnRead();
+    // nothing new to keep: the words are what was last saved (or sent), and no change of this window is waiting
+    if (!j.items[entryKey(jrnId(), id)] && mineBase[id] === JSON.stringify(body)) return;
+    mineEdit[id] = now;
+    jrnWrite(putEntry(j, jrnId(), id, body, knownOf(id), mineNew.has(id), now, d.title));
+  }
+  // 2. one save, in this window's line (one after another, so this window never clashes with its own save). Resolves { v, cur }:
+  //    write · done (already there: a save whose answer was lost) · conflict · deleted. Nothing is written over a version this window does not know
+  function sendMine(id, body, o) {
     mineBusy++;
-    const done = () => { mineBusy--; render(); };
-    put.then(done, done);
-    return put;
+    const run = () => {
+      const tab = o.tab || jrnId(), j0 = storeOk ? jrnRead() : readJournal(null), e = j0.items[entryKey(tab, id)];
+      // the spare copy knows which version its words were made from (and what was sent without an answer); without one (a full store),
+      // what this window knows
+      const known = e ? e.known : (o.known || []);
+      const isNew = e ? e.isNew : !!o.isNew;
+      const next = nextAt(Date.now(), known), ver = { at: next, h: bodyHash(body) }, sentAt = o.editAt || Date.now();
+      // remembered before it leaves: an answer lost on the way is still recognised as this window's own save
+      if (e) jrnWrite(markSent(j0, tab, id, ver));
+      const mine = known.concat([ver]), had = MINE.find((x) => x.id === id);
+      const doc = (cur) => Object.assign({}, body, { at: next, made: (cur && cur.made) || (had && had.made) || next });
+      const judge = (cur) => decide(cur, body, mine, isNew);
+      let p;
+      if (mineAcct()) {
+        const ref = db.doc("decks/" + id);
+        p = ref.setIf ? ref.setIf((cur) => { const v = judge(cur); return v === "write" ? { write: doc(cur), result: { v, cur } } : { result: { v, cur } }; })
+          : ref.set(doc(null)).then(() => ({ v: "write", cur: null }));
+      } else {
+        p = local.swap("lessons", id, (row) => {
+          const cur = row && row.kind === "mine" && row.deck ? Object.assign({}, row.deck, { at: row.at, made: row.made }) : null;
+          const v = judge(cur);
+          if (v !== "write") return { result: { v, cur } };
+          const w = doc(cur);
+          return { put: { id, at: w.at, made: w.made, kind: "mine", title: body.title, grade: body.grade || null, subject: body.subject || "", from: body.from || "", deck: body }, result: { v, cur } };
+        });
+      }
+      return p.then((r) => {
+        if (r.v === "write" || r.v === "done") {
+          const v = r.v === "done" && r.cur ? verOf(r.cur) : ver, made = (r.cur && r.cur.made) || (had && had.made) || v.at;
+          r.ver = v;
+          // what this window's next save checks against (another window's words restored here leave this window's own base alone)
+          if (tab === jrnId()) { mineKnown[id] = [v]; mineNew.delete(id); }
+          mineRetryN = 0;
+          const shown = MINE.find((x) => x.id === id);
+          // the list row: these words, unless this window has changed the lesson again meanwhile (then the row keeps showing those)
+          if (!(shown && shown.pend && tab === jrnId() && mineEdit[id] > sentAt)) {
+            MINE = [Object.assign(mineRow(id, Object.assign({}, body, { at: v.at, made }), mineAcct() ? "acct" : "local"), { ver: v })].concat(MINE.filter((x) => x.id !== id));
+          } else shown.ver = v;
+          sortMine();
+          // 3. confirmed by the server: the spare copy goes (if this window changed the lesson again meanwhile, it stays with this version as its base)
+          if (storeOk) jrnWrite(settle(jrnRead(), tab, id, body, v, sentAt));
+        }
+        return r;
+      });
+    };
+    const job = mineLine.then(run, run);
+    mineLine = job.catch(() => {});
+    return job.then((r) => { mineBusy--; render(); return r; }, (err) => { mineBusy--; render(); throw err; });
   }
-  function dropMine(id) {
-    MINE = MINE.filter((x) => x.id !== id);
-    return mineAcct() ? db.doc("decks/" + id).delete() : local.del("lessons", id);
+  // a clash: nothing was written over the other version; this window's words stay in the spare copy until the teacher chooses
+  function clashFound(c) {
+    mineClashes = mineClashes.filter((x) => x.key !== c.key).concat([c]);
+    if (!mineShow && !mineHush) mineShow = c.key;
+    render();
   }
-  const mineSaved = (p) => p.then(() => { mineErr = false; render(); }, () => { mineErr = true; render(); });
+  // this window's own clash on a lesson: its saves wait for the teacher's choice
+  const clashOn = (id) => mineClashes.some((c) => c.id === id && c.tab === jrnId());
+  const clashOf = (key) => mineClashes.find((c) => c.key === key) || null;
+  function clashGone(key) {
+    mineClashes = mineClashes.filter((x) => x.key !== key);
+    if (mineDrop === key) mineDrop = "";
+    mineShow = mineHush || !mineClashes.length ? "" : mineClashes[0].key;
+  }
+  // the words a clash keeps: this window's lesson as it is now, else the spare copy, else what met the clash
+  function clashBody(c) {
+    if (c.tab === jrnId() && isMine() && D.myId === c.id) return mineBody(withTyping(D));
+    const e = storeOk ? jrnRead().items[c.key] : null;
+    return e ? e.body : c.mine;
+  }
+  // the list shows this window's change at once (the account answers a moment later); the row keeps the version it was read as
+  function minePend(id, body) {
+    const had = MINE.find((x) => x.id === id), now = Date.now();
+    MINE = [Object.assign(mineRow(id, Object.assign({}, body, { at: now, made: (had && had.made) || now }), mineAcct() ? "acct" : "local"), { ver: had ? had.ver : null, pend: true })]
+      .concat(MINE.filter((x) => x.id !== id));
+    sortMine();
+  }
+  // a list read again from the account: this window's words not there yet (a change on its way, or kept while offline) stay in the list,
+  // and a new lesson not there yet too, so opening it opens those words
+  function mineOverlay() {
+    if (!storeOk) return;
+    const j = jrnRead();
+    Object.keys(j.items).forEach((k) => {
+      const e = j.items[k];
+      if (e.tab !== jrnId() || mineGone.has(e.id)) return;
+      const r = MINE.find((x) => x.id === e.id);
+      if (r ? r.ver && r.ver.h === bodyHash(e.body) : !e.isNew) return;
+      MINE = [Object.assign(mineRow(e.id, Object.assign({}, e.body, { at: e.at, made: r ? r.made : e.at }), r ? r.where : mineAcct() ? "acct" : "local"), { ver: r ? r.ver : null, pend: true })]
+        .concat(MINE.filter((x) => x.id !== e.id));
+    });
+    sortMine();
+  }
+  function putMine(d) {
+    d = withTyping(d);
+    jrnPut(d);
+    const id = d.myId, body = mineBody(d);
+    mineBase[id] = JSON.stringify(body);
+    minePend(id, body);
+    return sendMine(id, body, { known: knownOf(id), isNew: mineNew.has(id), editAt: mineEdit[id] }).then((r) => {
+      if (r.v === "conflict" || r.v === "deleted") clashFound({ id, tab: jrnId(), key: entryKey(jrnId(), id), v: r.v, mine: body, cur: r.cur });
+      return r;
+    });
+  }
+  // deletes only a version the teacher saw (seen): read · compared · deleted in one transaction (2026-12-04), so a change another window or device
+  // saved after the teacher asked is never deleted unasked. Offline the transaction fails (nothing is queued to delete later). → { v: delete · gone · changed, cur }
+  function dropMine(id, seen) {
+    const judge = (cur) => decideDel(cur, seen);
+    if (mineAcct()) {
+      const ref = db.doc("decks/" + id);
+      return ref.setIf ? ref.setIf((cur) => { const v = judge(cur); return v === "delete" ? { remove: true, result: { v, cur } } : { result: { v, cur } }; })
+        : ref.delete().then(() => ({ v: "delete", cur: null }));
+    }
+    return local.swap("lessons", id, (row) => {
+      const cur = row && row.kind === "mine" && row.deck ? Object.assign({}, row.deck, { at: row.at, made: row.made }) : null;
+      const v = judge(cur);
+      return v === "delete" ? { del: true, result: { v, cur } } : { result: { v, cur } };
+    });
+  }
+  const mineSaved = (p) => p.then(() => { mineErr = false; render(); }, () => { mineErr = true; render(); mineRetry(); });
   // saved a moment after the last change, only when the words really changed. The lesson another PC is teaching right now keeps the words that PC has
   let mineTimer = null, mineBusy = 0;
   // lessons deleted on this page: a save still waiting for one of them (0.4 s after the last change) must not bring it back
@@ -2511,8 +2706,10 @@ button.pchip { cursor: pointer; font-family: inherit; }
     // nothing to send after all: the bar stops saying '저장하는 중'
     if (!isMine() || !D.myId || mineGone.has(D.myId)) { if (waited) render(); return mineSaving; }
     const id = D.myId;
-    if (mineBase[id] === JSON.stringify(mineBody(D))) { if (waited) render(); return mineSaving; }
-    mineSaving = putMine(D).then(() => { mineErr = false; render(); }, () => { mineErr = true; delete mineBase[id]; render(); });
+    // a clash on this lesson waits for the teacher's choice: nothing is sent over the other version meanwhile (the spare copy keeps the words)
+    if (clashOn(id)) { if (waited) render(); return mineSaving; }
+    if (mineBase[id] === JSON.stringify(mineBody(withTyping(D)))) { if (waited) render(); return mineSaving; }
+    mineSaving = putMine(D).then(() => { mineErr = false; render(); }, () => { mineErr = true; delete mineBase[id]; render(); mineRetry(); });
     return mineSaving;
   }
   // another lesson is about to take the screen: a change still waiting to be saved goes now, for the lesson it was made in
@@ -2520,21 +2717,200 @@ button.pchip { cursor: pointer; font-family: inherit; }
     if (mineTimer && isMine() && (!next || next.kind !== "mine" || next.myId !== D.myId)) flushMine();
   }
   function saveMineSoon() {
-    if (!isMine() || !D.myId || mineGone.has(D.myId) || (db && !isHub()) || rehearsing) return;
-    if (guardOn() && ctl === "other" && liveClass() && srvDeck && srvDeck.myId === D.myId) return;
+    if (!mineSavable(D)) return;
+    jrnPut(D);
     clearTimeout(mineTimer);
     mineTimer = setTimeout(flushMine, 400);
   }
   window.addEventListener("pagehide", () => { if (mineTimer) flushMine(); });
-  // before signing out: the waiting save goes now, and the sign-out waits for it (not longer than 5 seconds)
-  const mineDone = () => Promise.race([flushMine().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
+  // before signing out: the waiting save goes now, and the sign-out waits for it (not longer than 5 seconds).
+  // Words this browser has not saved to the account yet are not dropped or left behind silently: the teacher chooses to keep them here
+  // (for this account only) or delete them, and only then does the sign-out go on ('취소' stays signed in)
+  let mineLeaveGo = null;
+  const mineDone = () => Promise.race([flushMine().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]).then(() => {
+    if (!(storeOk && ownerTag && jrnCount())) return;
+    return new Promise((go) => { mineLeaveGo = go; mineLeave = true; loggingOut = false; logoutAsk = false; render(); });
+  });
+  // a save that could not reach the account (offline · blocked) is tried again a little later, when the connection returns, or on the next change
+  function mineRetry() {
+    clearTimeout(mineRetryT);
+    const wait = Math.min(15000, 2000 * Math.pow(2, mineRetryN++));
+    mineRetryT = setTimeout(mineAgain, wait);
+  }
+  function mineAgain() {
+    if (mineErr && isMine() && D.myId && !clashOn(D.myId)) { delete mineBase[D.myId]; flushMine(); }
+    jrnRestore(true);
+  }
+  window.addEventListener("online", () => { mineRetryN = 0; setTimeout(mineAgain, 1000); });
+  // a closed page (its lock is free) left words behind: this page takes them into its own copy, as its own (a reload goes on where it was).
+  // It is done under that page's lock, so two pages never take the same copy, and the old key goes only once this page's copy is written
+  // (a full store keeps it where it was). Another open page's copy is that page's own and is never touched
+  function jrnAdopt() {
+    if (!pageLocks) return Promise.resolve();
+    const others = jrnKeys().map((k) => pageOfKey(ownerTag, k)).filter((p) => p !== jrnPage);
+    let held = 0;
+    return others.reduce((p, other) => p.then(() => navigator.locks.request("navi-mine~" + other, { ifAvailable: true }, (lock) => {
+      if (!lock) { held++; return; }
+      const k = journalKey(ownerTag, other), theirs = readJournal(localStorage.getItem(k));
+      // a lesson already open on this page keeps its words; the closed page's words for it are sent apart (and checked) instead of becoming this page's
+      const hold = isMine() && D.myId ? [D.myId] : [];
+      if (Object.keys(theirs.items).length && jrnWrite(adoptJournal(jrnRead(), theirs, jrnPage, hold))) localStorage.removeItem(k);
+    }).catch(() => {})), Promise.resolve()).then(() => jrnLater(held));
+  }
+  // a page that is still closing holds its lock for a moment (a busy PC: longer than the closing tab takes to vanish from the screen).
+  // Its words are looked at again a little later, a few times; a page that stays open keeps its lock and is never taken
+  let jrnLaterN = 0, jrnLaterT = null;
+  function jrnLater(held) {
+    if (!held || jrnLaterT || jrnLaterN >= 4) return;
+    jrnLaterT = setTimeout(() => {
+      jrnLaterT = null;
+      if (jrnBusy) { jrnLater(held); return; }
+      jrnLaterN++; jrnRestore(true);
+    }, [1000, 3000, 10000, 30000][jrnLaterN]);
+  }
+  // the first look at this account's copies on this page: nothing reopens or is sent before closed pages' words are this page's
+  let jrnAdopted = !pageLocks, jrnAdopting = false;
+  function jrnReady() {
+    if (jrnAdopted) return true;
+    if (storeOk && !jrnAdopting) {
+      jrnAdopting = true;
+      jrnAdopt().then(() => { jrnAdopted = true; mineOverlay(); reopenLast(); jrnRestore(); render(); });
+    }
+    return false;
+  }
+  // when the lessons of this account (or this browser) are in: what a closed page — or this window before a reload — left unsaved goes now.
+  // Each goes through the same check: saved, already there, or a clash to ask about
+  function jrnRestore(again) {
+    if (!storeOk || (db && !isHub()) || jrnBusy || !mineSeen || (!pageLocks && !tabsHeard) || !jrnReady()) return;
+    if (jrnDone && !again) return;
+    jrnDone = true; jrnBusy = true;
+    (again ? jrnAdopt() : Promise.resolve()).then(() => jrnSendAll(again));
+  }
+  function jrnSendAll(again) {
+    const self = jrnId(), j = jrnRead();
+    // this page's own change to the lesson on screen goes with the next save (flushMine); a lesson deleted here is not brought back
+    const items = Object.keys(j.items).map((k) => Object.assign({ key: k }, j.items[k])).filter((e) => !clashOf(e.key) && !mineGone.has(e.id)
+      && !(e.tab === self && isMine() && D.myId === e.id && (again || mineTimer)));
+    if (!items.length) { jrnBusy = false; return; }
+    let n = 0;
+    items.reduce((p, e) => p.then(() => sendMine(e.id, e.body, { tab: e.tab, editAt: e.at }).then((r) => {
+      if (r.v === "write" || r.v === "done") {
+        if (r.v === "write") n++;
+        tookOver(e.id, e.body, r.ver);
+      } else clashFound({ id: e.id, tab: e.tab, key: e.key, v: r.v, mine: e.body, cur: r.cur, old: isOld(e, Date.now()) });
+    }, () => { mineErr = true; mineRetry(); })), Promise.resolve()).then(() => {
+      jrnBusy = false;
+      if (n) mineNote = "이 브라우저에 남아 있던 수정 " + n + "개를 저장했어요.";
+      render();
+    });
+  }
+  // words just saved for the lesson on screen (restored, or chosen in a clash): the screen takes them, unless this window has a change of its own to it
+  function tookOver(id, body, ver) {
+    if (!(isMine() && D.myId === id) || mineTimer || (storeOk && jrnRead().items[entryKey(jrnId(), id)])) return;
+    if (!sameBody(mineBody(D), body)) showDeck(Object.assign(clone(body), { v: V, kind: "mine", myId: id }), true);
+    mineKnown[id] = [ver];
+  }
+  // after a clash is settled, the list row shows the version the account (or this browser) has again
+  function rowBack(c) {
+    const r = MINE.find((x) => x.id === c.id);
+    if (!r || !r.pend) return;
+    MINE = c.cur ? MINE.map((x) => x.id === c.id ? mineRow(c.id, c.cur, r.where) : x) : MINE.filter((x) => x.id !== c.id);
+    sortMine();
+  }
+  const classOn = () => !!(S.started && !S.ended);
+  let clashBusy = false;
+  // '내 수정을 새 수업으로 저장': the other version stays as it is, and this window's words become a lesson of their own.
+  // The old spare copy goes only once the new lesson is saved. Pressed again after a lost answer, it is the same new lesson (no second copy)
+  function clashAsNew(key) {
+    const c = clashOf(key);
+    if (!c || clashBusy) return;
+    const body = clashBody(c), myId = c.newId || (c.newId = newMineId());
+    const d = Object.assign(clone(body), { v: V, kind: "mine", myId, key: "mine:" + myId, title: (String(body.title || "새 수업") + " (내 수정본)").slice(0, 80) });
+    delete d.lessonId;
+    const onScreen = c.tab === jrnId() && isMine() && D.myId === c.id && !classOn();
+    clashBusy = true; mineNew.add(myId); render();
+    putMine(d).then((r) => {
+      clashBusy = false;
+      if (r.v !== "write" && r.v !== "done") { mineMsg = "새 수업으로 저장하지 못했어요. 다시 눌러 주세요."; return render(); }
+      if (storeOk) jrnWrite(dropEntry(jrnRead(), c.key));
+      clashGone(key); rowBack(c);
+      if (onScreen) { clearTimeout(mineTimer); mineTimer = null; showDeck(d); }
+      mineNote = "내 수정을 ‘" + d.title + "’로 저장했어요. 다른 판은 그대로예요.";
+      render();
+    }, () => { clashBusy = false; mineErr = true; render(); mineRetry(); });
+  }
+  // '내 수정으로 바꾸기': the other version is first kept as a lesson of its own, then this window's words go over that version only
+  // (a third version meanwhile is asked about again)
+  function clashMine(key) {
+    const c = clashOf(key);
+    if (!c || c.v !== "conflict" || !c.cur || clashBusy) return;
+    const other = bodyOf(c.cur), copyId = c.copyId || (c.copyId = newMineId());
+    const copy = Object.assign(clone(other), { v: V, kind: "mine", myId: copyId, key: "mine:" + copyId, title: (String(other.title || "새 수업") + " (다른 창 판)").slice(0, 80) });
+    clashBusy = true; render();
+    sendMine(copyId, mineBody(copy), { isNew: true }).then((r1) => {
+      if (r1.v !== "write" && r1.v !== "done") throw new Error("copy");
+      const body = clashBody(c), seen = verOf(c.cur);
+      if (storeOk) jrnWrite(markSent(jrnRead(), c.tab, c.id, seen));
+      return sendMine(c.id, body, { tab: c.tab, known: [seen] }).then((r) => {
+        clashBusy = false;
+        if (r.v === "write" || r.v === "done") {
+          clashGone(key);
+          if (c.tab === jrnId()) mineBase[c.id] = JSON.stringify(body); else tookOver(c.id, body, r.ver);
+          mineNote = "내 수정으로 바꿨어요. 다른 판은 ‘" + copy.title + "’로 남겼어요.";
+        } else clashFound({ id: c.id, tab: c.tab, key: c.key, v: r.v, mine: body, cur: r.cur, copyId: null });
+        render();
+      });
+    }).catch(() => { clashBusy = false; mineErr = true; render(); mineRetry(); });
+  }
+  // '버리기' (asked once more): only what the teacher chose goes. The lesson on screen goes back to the version kept
+  function clashDrop(key) {
+    const c = clashOf(key);
+    if (!c) return;
+    if (storeOk) jrnWrite(dropEntry(jrnRead(), c.key));
+    clashGone(key); rowBack(c);
+    if (c.tab === jrnId() && isMine() && D.myId === c.id && !classOn()) {
+      clearTimeout(mineTimer); mineTimer = null;
+      if (c.v === "deleted") { mineGone.add(c.id); openLesson(DEFAULT_LESSON); libOpen = true; libMode = "mine"; }
+      else if (c.cur) { mineKnown[c.id] = [verOf(c.cur)]; showDeck(Object.assign(clone(bodyOf(c.cur)), { v: V, kind: "mine", myId: c.id }), true); }
+    }
+    mineNote = "고친 내용을 버렸어요.";
+    render();
+  }
+  // what the teacher needs to know or choose about saving (only this; the rest of the screen is unchanged)
+  function mineSafeLine() {
+    if (role || (db && !isHub())) return "";
+    let h = "";
+    if (jrnErr) h += '<div class="notice-row"><div class="warn-note" role="status">이 브라우저에 임시로 적지 못했어요(저장 공간이 모자라요). 창을 닫기 전에 ‘' + (mineAcct() ? "계정에 저장" : "이 브라우저에 저장") + "’이 보이는지 확인해 주세요.</div></div>";
+    const c = clashOf(mineShow);
+    if (mineLeave) {
+      h += '<div class="notice-row"><div class="confirm col pop" role="group" aria-label="저장하지 못한 수정"><b>계정에 아직 저장하지 못한 수정이 있어요</b>' +
+        "<span>남겨 두면 같은 계정으로 다시 로그인할 때 저장해요. 다른 계정에는 보이지 않아요. 지우면 그 수정은 사라져요.</span>" +
+        (mineLeaveDrop
+          ? '<span>이 브라우저에서 지울까요? 되돌릴 수 없어요.</span><div class="row"><button class="btn small" data-act="ml-drop">지우기 · 로그아웃</button><button class="btn small ghost" data-act="ml-drop-no">취소</button></div>'
+          : '<div class="row"><button class="btn small" data-act="ml-keep">남기고 로그아웃</button><button class="btn small" data-act="ml-drop-ask">이 브라우저에서 지우고 로그아웃</button><button class="btn small ghost" data-act="ml-no">취소</button></div>') +
+        "</div></div>";
+    } else if (c) {
+      const t = esc(String((clashBody(c) || {}).title || "새 수업"));
+      h += '<div class="notice-row"><div class="confirm col pop" role="group" aria-label="저장 충돌"><b>' + (c.v === "deleted" ? "다른 곳에서 지운 수업이에요" : "다른 곳에서 먼저 고친 수업이에요") + "</b>" +
+        "<span>‘" + t + "’ — " + (c.old ? "30일 넘게 저장하지 못한 수정이에요. " : "") + "이 창에서 고친 내용은 덮지 않고 그대로 두었어요.</span>" +
+        (mineDrop === c.key
+          ? '<span>이 창에서 고친 내용을 버릴까요? 되돌릴 수 없어요.</span><div class="row"><button class="btn small" data-act="mc-drop-yes">버리기</button><button class="btn small ghost" data-act="mc-drop-no">취소</button></div>'
+          : '<div class="row"><button class="btn small" data-act="mc-new"' + (clashBusy ? " disabled" : "") + ">내 수정을 새 수업으로 저장</button>" +
+            (c.v === "conflict" ? '<button class="btn small" data-act="mc-mine"' + (clashBusy ? " disabled" : "") + ">내 수정으로 바꾸기(다른 판은 새 수업으로)</button>" : "") +
+            '<button class="btn small" data-act="mc-drop">버리기…</button><button class="btn small ghost" data-act="mc-later">나중에</button></div>') +
+        "</div></div>";
+    } else if (mineClashes.length) {
+      h += '<div class="notice-row"><div class="warn-note" role="status">저장하지 못한 수정이 ' + mineClashes.length + '개 있어요. <button class="btn small" data-act="mc-show">보기</button></div></div>';
+    }
+    return h;
+  }
   // the lesson opened last in this browser comes back by itself (behind '내 수업'), for this account only
   const lastKey = () => mineKey("navi-last");
   const getLast = () => { try { return localStorage.getItem(lastKey()) || ""; } catch (e) { return ""; } };
   const setLast = (v) => { try { if (v) localStorage.setItem(lastKey(), v); } catch (e) {} };
   let lastDone = false;
   function reopenLast() {
-    if (lastDone || libTouched || S.started || rehearsing || (db && !isHub()) || !mineSeen) return;
+    if (lastDone || libTouched || S.started || rehearsing || (db && !isHub()) || !mineSeen || !jrnReady()) return;
     const v = getLast();
     if (!/^mine:/.test(v)) return;
     lastDone = true;
@@ -2543,7 +2919,10 @@ button.pchip { cursor: pointer; font-family: inherit; }
   function openMine(id, quiet) {
     const r = MINE.find((x) => x.id === id);
     if (!r) return;
-    showDeck(clone(r.deck), quiet);
+    // this window's words not in the account yet open with it, still checked against the version they were made from
+    const e = storeOk ? jrnRead().items[entryKey(jrnId(), id)] : null;
+    mineKnown[id] = e ? e.known.slice() : r.ver ? [r.ver] : [];
+    showDeck(e ? Object.assign(clone(e.body), { v: V, kind: "mine", myId: id }) : clone(r.deck), quiet);
   }
   // a new lesson: one empty scene, no parts laid out in advance; grade and subject can stay empty
   function blankLesson() {
@@ -2552,6 +2931,7 @@ button.pchip { cursor: pointer; font-family: inherit; }
       pages: [{ id: "n" + Date.now().toString(36), n: 1, label: "새 장면", min: 3, layout: "question", eye: "", title: "새 장면", sub: "", notes: "", concepts: [], say: [], rec: [], want: "" }], res: [] };
   }
   function saveNew(d, note) {
+    mineNew.add(d.myId);
     mineSaved(putMine(d));
     mineNote = note || "";
     showDeck(d);
@@ -2569,6 +2949,7 @@ button.pchip { cursor: pointer; font-family: inherit; }
     const r = MINE.find((x) => x.id === id);
     if (!r) return;
     const myId = newMineId(), d = Object.assign(clone(r.deck), { myId, key: "mine:" + myId, title: (r.title + " (복사본)").slice(0, 80) });
+    mineNew.add(myId);
     mineSaved(putMine(d));
     mineNote = "‘" + r.title + "’을 복제했어요."; mineDel = null; render();
   }
@@ -2577,14 +2958,36 @@ button.pchip { cursor: pointer; font-family: inherit; }
     mineDel = null;
     if (!r) return render();
     if (isMine() && D.myId === id && S.started && !S.ended) { mineMsg = "수업 중인 수업은 지울 수 없어요."; return render(); }
+    // what may be deleted: the version the teacher saw when asking, and the versions this window saved itself (read when the delete goes,
+    // after this window's own saves still on their way)
+    const asked = mineDelSeen || [];
     // the change still waiting to be saved goes with the lesson (it would write the lesson back when the screen moves on)
-    mineGone.add(id); delete mineBase[id];
-    if (isMine() && D.myId === id) { clearTimeout(mineTimer); mineTimer = null; }
-    mineSaved(dropMine(id));
-    mineNote = "‘" + r.title + "’을 지웠어요. 수업 기록은 그대로예요.";
-    // the lesson on screen was this one: the default example takes its place, and '내 수업' stays in front
-    if (isMine() && D.myId === id) { openLesson(DEFAULT_LESSON); libOpen = true; libMode = "mine"; }
+    const waiting = isMine() && D.myId === id && !!mineTimer;
+    mineGone.add(id);
+    if (waiting) { clearTimeout(mineTimer); mineTimer = null; }
+    mineMsg = ""; mineNote = "";
     render();
+    // not deleted after all: a change of this window that was waiting is saved as usual (nothing is sent when there was none)
+    const kept = () => { mineGone.delete(id); if (waiting && isMine() && D.myId === id) saveMineSoon(); };
+    // after this page's own saves still on their way (one line, in order)
+    const run = () => dropMine(id, asked.concat(mineKnown[id] || [])), job = mineLine.then(run, run);
+    mineLine = job.catch(() => {});
+    job.then((res) => {
+      if (res.v === "changed") {
+        // changed elsewhere after the teacher asked: nothing deleted, and the teacher is asked again with that version
+        kept(); mineDel = id; mineDelSeen = [verOf(res.cur)]; mineDelCur = res.cur; render(); return;
+      }
+      MINE = MINE.filter((x) => x.id !== id); delete mineBase[id];
+      if (storeOk) jrnWrite(dropEntry(jrnRead(), entryKey(jrnId(), id)));
+      mineNote = "‘" + r.title + "’을 지웠어요. 수업 기록은 그대로예요.";
+      // the lesson on screen was this one: the default example takes its place, and '내 수업' stays in front
+      if (isMine() && D.myId === id) { openLesson(DEFAULT_LESSON); libOpen = true; libMode = "mine"; }
+      render();
+    }, () => {
+      kept();
+      mineMsg = "‘" + r.title + "’을 지우지 못했어요. 인터넷 연결을 확인한 뒤 다시 지워 주세요.";
+      render();
+    });
   }
   // kept in this browser before my lessons existed: an example edited before 2026-11-11, or a lesson made here before signing in.
   // Shown in the list, and moved in when the teacher opens it. The row it came from stays (marked movedTo), nothing is deleted
@@ -2617,7 +3020,8 @@ button.pchip { cursor: pointer; font-family: inherit; }
     localMine = rows.filter((x) => x.kind === "mine" && x.deck);
     if (!mineAcct()) {
       MINE = localMine.filter((x) => !x.movedTo).map((x) => mineRow(x.id, Object.assign({}, x.deck, { at: x.at, made: x.made }), "local"));
-      sortMine(); mineSeen = true;
+      mineOverlay(); mineSeen = true;
+      setTimeout(() => jrnRestore(), 0);
     }
   }
   // ---------- files kept in this browser (2026-11-11, docs/LOCAL-FILES.md) ----------
@@ -4418,7 +4822,7 @@ button.pchip { cursor: pointer; font-family: inherit; }
     return resources().filter((r) => r.s === "mine").map((r) => Object.assign({}, r, { scene: ids.has(r.scene) ? r.scene : "" }));
   }
   function newDeck(kind, title, list, fid) {
-    // kept in this browser: a lesson of my own (saved like any other), pointing at the file it was made from
+    // kept in this browser: a lesson of my own (saved like any other), pointing at the file it was made from (a new lesson: newMineId)
     if (fid) { const myId = newMineId(); return { v: V, kind: "mine", myId, key: "mine:" + myId, title, tag: "내 파일 · " + title, grade: null, subject: "", total: Number(D.total) || 40, pages: list, res: [], srcLink: D.srcLink || "", file: { fid, kind, name: title } }; }
     return { v: V, kind, key: kind + ":" + title, title, tag: "내 파일 · " + title, total: Number(D.total) || 40, pages: list, res: keepOwn(list), srcLink: D.srcLink || "" };
   }
@@ -4896,9 +5300,11 @@ button.pchip { cursor: pointer; font-family: inherit; }
           '<button data-act="my-dup" data-v="' + esc(r.id) + '">복제</button>' +
           '<button class="danger" data-act="my-del-ask" data-v="' + esc(r.id) + '"' + (on && live ? ' disabled title="수업 중인 수업은 지울 수 없어요"' : "") + ">삭제</button></div>" : "") +
         "</div>" +
-        (mineDel === r.id ? '<div class="confirm pop" role="group" aria-label="수업 지우기"><span>‘' + esc(r.title) + "’을 지울까요? 수업 기록은 그대로 남아요.</span>" +
+        (mineDel === r.id ? '<div class="confirm pop" role="group" aria-label="수업 지우기"><span>' + (mineDelCur ? "‘" + esc(mineDelCur.title || r.title) + "’은 다른 기기나 창에서 고친 수업이에요(" +
+            md(mineDelCur.at) + " " + hm(mineDelCur.at) + " 고침 · " + (mineDelCur.pages || []).length + "장면). 그래도 지울까요?"
+          : "‘" + esc(r.title) + "’을 지울까요? 수업 기록은 그대로 남아요.") + "</span>" +
           (gsCan() && f && f.fid && gsLocal()[f.fid] ? '<label class="check"><input type="checkbox" id="gs-del-too"' + (gsDelToo ? " checked" : "") + "> Google Drive의 변환 파일도 휴지통으로</label>" : "") +
-          '<button class="btn small" data-act="my-del" data-v="' + esc(r.id) + '">지우기</button><button class="btn small ghost" data-act="my-del-no">취소</button></div>' : "");
+          '<button class="btn small" data-act="my-del" data-v="' + esc(r.id) + '">' + (mineDelCur ? "그래도 지우기" : "지우기") + '</button><button class="btn small ghost" data-act="my-del-no">취소</button></div>' : "");
     };
     const ask = mineAsk && mineAsk.act !== "copy" ? switchRisk() : [];
     const recent = recents.filter((x) => !(x.kind === "example" && x.edited && x.deck && !x.movedTo)).slice(0, 4);
@@ -5688,7 +6094,7 @@ button.pchip { cursor: pointer; font-family: inherit; }
     const flowing = setupTab === "flow" && !libOpen && pages().length, mine = onMyLib();
     // '내 수업' has no lesson bar: the lesson on screen, its preview and its start belong to '수업 준비' (2026-11-14)
     return phoneHead() + '<div class="shell' + (sideOff ? " side-off" : "") + (flowing ? " fit-flow" : "") + (mine ? " on-lib" : "") + '">' + sideNav() + '<main class="main">' + (mine ? "" : setupBar()) +
-      '<div class="main-body' + (flowing ? " flowing" : "") + '">' + ctlLine() + (ctlMsg ? '<div class="notice-row"><div class="warn-note ctl-msg" role="status">' + esc(ctlMsg) + "</div></div>" : "") + runOfferLine() + nameLine() + (setupTab === "settings" ? settingsTab() : setupTab === "records" ? recordsPanel() : flowTab()) + "</div>" +
+      '<div class="main-body' + (flowing ? " flowing" : "") + '">' + ctlLine() + (ctlMsg ? '<div class="notice-row"><div class="warn-note ctl-msg" role="status">' + esc(ctlMsg) + "</div></div>" : "") + runOfferLine() + mineSafeLine() + nameLine() + (setupTab === "settings" ? settingsTab() : setupTab === "records" ? recordsPanel() : flowTab()) + "</div>" +
       "</main></div>" + acctPop();
   }
   // ---------- in-class views ----------
@@ -6228,6 +6634,25 @@ button.pchip { cursor: pointer; font-family: inherit; }
         break;
       }
       case "logout-no": logoutAsk = false; render(); break;
+      // saving my lessons safely: a clash, and words not saved yet at sign-out
+      case "mc-show": mineHush = false; mineShow = mineClashes[0] ? mineClashes[0].key : ""; render(); break;
+      case "mc-later": mineHush = true; mineShow = ""; mineDrop = ""; render(); break;
+      case "mc-new": clashAsNew(mineShow); break;
+      case "mc-mine": clashMine(mineShow); break;
+      case "mc-drop": mineDrop = mineShow; render(); break;
+      case "mc-drop-no": mineDrop = ""; render(); break;
+      case "mc-drop-yes": clashDrop(mineShow); break;
+      case "ml-no": mineLeave = false; mineLeaveDrop = false; mineLeaveGo = null; render(); break;
+      case "ml-drop-ask": mineLeaveDrop = true; render(); break;
+      case "ml-drop-no": mineLeaveDrop = false; render(); break;
+      case "ml-keep": case "ml-drop": {
+        const go = mineLeaveGo;
+        if (!go) break;
+        if (a === "ml-drop") jrnKeys().forEach((k) => { try { localStorage.removeItem(k); } catch (e) {} });
+        mineLeave = false; mineLeaveDrop = false; mineLeaveGo = null; render();
+        go();
+        break;
+      }
       // phone: connect by PIN (a QR brings the PIN, so one tap asks), and the class start the PC carries out
       case "pin-go":
         pinMode = true;
@@ -6407,12 +6832,14 @@ button.pchip { cursor: pointer; font-family: inherit; }
       case "mine-yes": if (mineAsk) doSwitch(mineAsk.act, mineAsk.v); break;
       case "mine-no": mineAsk = null; render(); break;
       case "my-dup": rowMenu = null; dupMine(v); break;
-      case "my-del-ask": rowMenu = null; mineDel = v; mineNote = ""; render(); break;
+      case "my-del-ask": { rowMenu = null; mineDel = v; mineNote = ""; const r = MINE.find((x) => x.id === v); mineDelSeen = r && r.ver ? [r.ver] : []; mineDelCur = null; render(); break; }
       case "my-del-no": mineDel = null; render(); break;
       case "my-del": {
         // the Drive copy first, while the press still counts (Google's window may open); the lesson goes either way
         const row = MINE.find((x) => x.id === v), ff = row && row.deck && row.deck.file, gids = ff && ff.fid ? [].concat(gsLocal()[ff.fid] || []) : [];
-        if (gids.length && gsDelToo && gsCan()) gsTrash(gids);
+        // not when the list already shows a newer version than the one asked about (the lesson will be asked about again, not deleted)
+        const same = !row || !row.ver || (mineDelSeen || []).some((k) => k && k.at === row.ver.at && k.h === row.ver.h);
+        if (gids.length && gsDelToo && gsCan() && same) gsTrash(gids);
         delMine(v); break;
       }
       case "link-go": {
@@ -6493,10 +6920,10 @@ button.pchip { cursor: pointer; font-family: inherit; }
         if (liveClass() || (guardOn() && ctl === "other")) { render(); break; }
         if (pinMove) break;
         const had = pairOn() && liveDevices().length > 0;
-        const move = pinMove = wantHub().then(changePin);
+        const move = pinMove = wantHub().then(ownIdle).then(changePin);
         const done = () => { if (pinMove === move) pinMove = null; };
         move.then(() => { done(); if (had) pairMsg = "PIN을 바꿔서, PIN으로 연결한 휴대폰은 다시 연결해야 해요."; render(); },
-          (e) => { done(); pinTry = e && e.code === "live" ? PIN_LIVE : "PIN을 바꾸지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요."; render(); });
+          (e) => { done(); pinTry = e && e.code === "live" ? (liveClass() ? PIN_LIVE : PIN_WAIT) : "PIN을 바꾸지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요."; render(); });
         render();
         break;
       }
@@ -6542,7 +6969,41 @@ button.pchip { cursor: pointer; font-family: inherit; }
     else if (t.id === "src-link") linkDraft = t.value;
     else if (t.id === "q-in") qDraft = t.value;
     else if (t.id === "rec-q") { recQ = t.value; render(); }
+    else if (lessonField(t) && isMine() && !ro()) { const n = fieldDeck(t, false); if (n) { mineTyping = { id: t.id, lesson: D.myId }; jrnPut(n); } }
   });
+  // the fields of the lesson on screen (its name, grade, subject, minutes, and each scene's words)
+  const lessonField = (t) => !!t && (((t.id === "ls-title" || t.id === "ls-grade" || t.id === "ls-subject") && isMine()) || t.id === "total-min" || !!(t.dataset && t.dataset.page));
+  // the lesson as a field's value makes it. final: the field was left (change) — a wrong video link then says so;
+  // otherwise a keystroke (input), whose lesson only goes to the spare copy
+  function fieldDeck(t, final) {
+    if (t.id === "ls-title") return Object.assign({}, D, { title: t.value.replace(/\s+/g, " ").trim().slice(0, 80) || "새 수업" });
+    if (t.id === "ls-grade") return Object.assign({}, D, { grade: num(t.value) || null });
+    if (t.id === "ls-subject") return Object.assign({}, D, { subject: t.value.replace(/\s+/g, " ").trim().slice(0, 20) });
+    if (t.id === "total-min") {
+      const m = Math.max(10, Math.min(120, num(t.value) || 40));
+      const each = Math.max(1, Math.round(m / Math.max(1, pages().length)));
+      return Object.assign({}, D, { total: m }, isFile() ? { pages: pages().map((p) => Object.assign({}, p, { min: each })) } : {});
+    }
+    const k = t.dataset.k, raw = t.value;
+    let val;
+    if (k === "min") val = Math.max(1, Math.min(30, num(raw) || 3));
+    else if (k === "stage") val = STAGES.includes(raw) ? raw : "전개";
+    else if (k === "concepts") val = strList(raw.split(/[,，、]/), 5, 16);
+    else if (k === "say") val = strList(raw.split(/\n/), 4, 120);
+    // as long as a PPTX's speaker notes may come in (readPptx), so a note brought in is not cut at the first edit (2026-11-14)
+    else if (k === "notes") val = raw.slice(0, 1500);
+    else if (k === "title") val = raw.slice(0, 80);
+    else if (k === "video") {
+      // only a YouTube link (youtube.com · youtu.be, with its start time); empty takes the video away
+      const v = raw.trim();
+      if (v && !ytId(v)) { if (final) { vidNote = { id: t.dataset.page, text: "YouTube 영상 주소를 넣어 주세요(youtube.com · youtu.be)." }; render(); } return null; }
+      if (final) vidNote = null;
+      val = v.slice(0, 300);
+    }
+    else val = raw.slice(0, 24);
+    const base = k === "stage" ? pinStages(pages()) : pages();
+    return Object.assign({}, D, { pages: base.map((p) => p.id !== t.dataset.page ? p : Object.assign({}, p, { [k]: val })) });
+  }
   // The two file pickers live outside the redrawn screen (#app), one each for the whole page: a redraw while the file window is open
   // (a save or a message from the server finishing) would otherwise take the old picker away, and the chosen file with it.
   // Labels (for="pdf-in" · for="res-file") still open them. Emptied after each pick, so the same file can be picked again
@@ -6598,36 +7059,11 @@ button.pchip { cursor: pointer; font-family: inherit; }
     else if (t.id === "rec-grade") { recGrade = t.value; render(); }
     else if (t.id === "rec-subj") { recSubj = t.value; render(); }
     else if (t.id === "rec-need") { recNeed = t.checked; render(); }
-    else if (t.id === "ls-title" && isMine()) commitD(Object.assign({}, D, { title: t.value.replace(/\s+/g, " ").trim().slice(0, 80) || "새 수업" }));
-    else if (t.id === "ls-grade" && isMine()) commitD(Object.assign({}, D, { grade: num(t.value) || null }));
-    else if (t.id === "ls-subject" && isMine()) commitD(Object.assign({}, D, { subject: t.value.replace(/\s+/g, " ").trim().slice(0, 20) }));
-    else if (t.id === "total-min") {
-      if (ro()) return;
-      const m = Math.max(10, Math.min(120, num(t.value) || 40));
-      const each = Math.max(1, Math.round(m / Math.max(1, pages().length)));
-      commitD(Object.assign({}, D, { total: m }, isFile() ? { pages: pages().map((p) => Object.assign({}, p, { min: each })) } : {}));
-    }
-    else if (t.dataset && t.dataset.page) {
-      if (ro()) { render(); return; }
-      const k = t.dataset.k, raw = t.value;
-      let val;
-      if (k === "min") val = Math.max(1, Math.min(30, num(raw) || 3));
-      else if (k === "stage") val = STAGES.includes(raw) ? raw : "전개";
-      else if (k === "concepts") val = strList(raw.split(/[,，、]/), 5, 16);
-      else if (k === "say") val = strList(raw.split(/\n/), 4, 120);
-      // as long as a PPTX's speaker notes may come in (readPptx), so a note brought in is not cut at the first edit (2026-11-14)
-      else if (k === "notes") val = raw.slice(0, 1500);
-      else if (k === "title") val = raw.slice(0, 80);
-      else if (k === "video") {
-        // only a YouTube link (youtube.com · youtu.be, with its start time); empty takes the video away
-        const v = raw.trim();
-        if (v && !ytId(v)) { vidNote = { id: t.dataset.page, text: "YouTube 영상 주소를 넣어 주세요(youtube.com · youtu.be)." }; render(); return; }
-        vidNote = null;
-        val = v.slice(0, 300);
-      }
-      else val = raw.slice(0, 24);
-      const base = k === "stage" ? pinStages(pages()) : pages();
-      setPages(base.map((p) => p.id !== t.dataset.page ? p : Object.assign({}, p, { [k]: val })));
+    else if (lessonField(t)) {
+      mineTyping = null;
+      if (ro()) { if (t.dataset && t.dataset.page) render(); return; }
+      const n = fieldDeck(t, true);
+      if (n) commitD(n);
     }
   });
   app.addEventListener("keydown", (ev) => {
@@ -6897,9 +7333,9 @@ button.pchip { cursor: pointer; font-family: inherit; }
         }, () => {});
         // my lessons on the account (teachers/{uid}/decks): the teacher PC reads the list; a phone never does
         if (mineAcct()) db.collection("decks").orderBy("at", "desc").limit(200).onSnapshot((q) => {
-          MINE = q.docs.map((x) => mineRow(x.id, x.data(), "acct")); sortMine();
+          MINE = q.docs.map((x) => mineRow(x.id, x.data(), "acct")); mineOverlay();
           mineSeen = true; mineMsg = "";
-          reopenLast(); render();
+          reopenLast(); jrnRestore(); render();
         }, () => { mineMsg = "내 수업 목록을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요."; render(); });
         if (pinDevice()) { refCmd = db.doc("cmds/" + db.account.uid); refCmd.onSnapshot((snap) => { cmdAck(snap.exists ? snap.data() : null); }, () => {}); }
         refD.onSnapshot((snap) => {

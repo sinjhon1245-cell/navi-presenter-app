@@ -1,6 +1,6 @@
 # 1단계-1 실시간 연결 설계: 휴대폰으로 넘기면 교사 PC와 TV가 함께
 
-> **상태: 구현 · 에뮬레이터 검증 끝, 실제 Firebase 연결 전(2026-11-03).** 브랜치 `feature/stage-1-realtime`(PR #3 `improve/stage-0.7-design` 위, main에 병합됐다고 가정하지 않음).
+> **상태: 구현 · 에뮬레이터 검증 끝, 실제 Firebase 연결 전(2026-11-03).** 브랜치 `feature/stage-1-realtime`(옛 PR #3 `improve/stage-0.7-design` 위, main에 병합됐다고 가정하지 않음).
 > 실제 Firebase 프로젝트는 아직 없어요. `public/navi-config.js`가 비어 있어서 배포된 앱은 0.7과 똑같이 이 기기 안에서만 동작해요. 검증 결과는 9번.
 > **Firebase로 정했어요(2026-11-02, 교사).** Supabase는 무료로 켤 수 있는 프로젝트 2개가 다른 서비스로 차 있어서 접었어요. Supabase 초안(`supabase/`)은 지우지 않고 ‘보류’로 남겨요.
 > Firebase 프로젝트 만들기, 보안 규칙 배포, 구글 로그인 켜기는 아래 6번 순서대로 **하나씩 승인받은 뒤** 해요(아직 하지 않았어요).
@@ -35,7 +35,7 @@
 | 5. 끊기면 자동 재연결 · 지금 장면 복원 | Firestore가 다시 잇고, 이어지면 서버의 지금 장면으로 맞춰요(2-4) |
 | 6. 신호등 동기화 | 신호등은 ‘덧붙이기’(`arrayUnion`)로 보내서 동시에 눌러도 빠지지 않아요(2-3) |
 
-## 1. 지금 코드 분석 (PR #3 `c27c1f1` 기준)
+## 1. 지금 코드 분석 (옛 PR #3 `c27c1f1` 기준)
 
 | 무엇 | 어디 (`public/index.html`) | 1단계-1에서 생기는 일 |
 | --- | --- | --- |
@@ -199,7 +199,7 @@
 | 7 | (권장) Google Cloud 콘솔 → API 및 서비스 → 사용자 인증 정보 → ‘Browser key (auto created by Firebase)’ | 애플리케이션 제한 = HTTP 리퍼러: `https://navi-presenter.vercel.app/*`, `https://navi-presenter-*-jin-jin2.vercel.app/*`, `http://localhost:3000/*` | 다른 사이트가 이 공개 키를 가져다 쓰기 어렵게 |
 | 8 | 저(코드) | 6의 값을 `public/navi-config.js`에 넣어 이 브랜치에 커밋 → 미리보기 배포(Production 아님) | 비밀 값 검사 뒤 커밋 |
 | 9 | 교사(미리보기 주소, 공유 링크) | 5번의 ‘실제 기기 순서’ 1–8. 교사 PC 크롬 + 실제 휴대폰 | 실제 구글 로그인, 반영 시간, 학교 와이파이 |
-| 10 | 따로 승인 | PR #3 병합 뒤 이 브랜치 PR → main 병합 → Production | 이번에는 하지 않아요 |
+| 10 | 따로 승인 | 옛 PR #3 병합 뒤 이 브랜치 PR → main 병합 → Production | 이번에는 하지 않아요 |
 
 - **학교 구글 계정**(교육청 Workspace)은 관리자가 외부 앱 로그인을 막아 둔 경우가 있어요. 막히면 개인 Gmail로 하거나 학교 관리자에게 허용을 부탁해요.
 - 로그인 창에 ‘확인되지 않은 앱’이나 ‘테스트 사용자만’이 보이면, Google Cloud → OAuth 동의 화면의 게시 상태를 확인해요(이메일 · 이름만 쓰는 기본 권한이라 검토가 필요 없어요).
@@ -320,7 +320,7 @@
 - 휴대폰 → 학생 화면 반영은 서버에 한 번 더 묻기 때문에 평균 19 → 29ms, 가장 느림 52 → 42ms(30번, 에뮬레이터). 실제 인터넷에서는 왕복 한 번이 더해져요.
 - 남는 한계: 휴대폰이 보낸 마지막 요청이 네트워크 안에서 오래 붙잡혀 있다가 서버에 닿는 아주 드문 경우는 화면 쪽에서 막을 수 없어요(그때도 그 사이 교사 PC가 바꿨으면 Firestore가 거절해요).
 
-### 9-9. GitHub Actions 첫 실행에서 실패한 두 시험 (2026-11-03, PR #4)
+### 9-9. GitHub Actions 첫 실행에서 실패한 두 시험 (2026-11-03, 옛 PR #4)
 
 | 시험 | 원인 | 앱 문제인가 | 고친 것 |
 | --- | --- | --- | --- |
@@ -344,4 +344,4 @@
 | 웹 앱 | `navi-presenter-web`(`1:961192167598:web:495dec47ba1a027acf453f`) |
 | 구글 로그인 | `firebase.json`의 `auth.providers.googleSignIn` → `firebase deploy --only auth`로 켬. 로그인 창 이름 ‘수업 내비’, 지원 이메일 교사 계정, 돌아올 주소 `https://navi-presenter-fd289.firebaseapp.com/__/auth/handler`. 서버에서 다시 읽음: 구글 켜짐, 다른 로그인 방법 없음 |
 | 승인된 도메인 | 서버에서 다시 읽은 4개: `navi-presenter-fd289.firebaseapp.com` · `navi-presenter-fd289.web.app` · `navi-presenter.vercel.app` · `navi-presenter-git-feature-stage-1-realtime-jin-jin2.vercel.app` (`localhost`는 없음) |
-| 미리보기 연결 | `public/navi-config.js`에 공개 값 4개(apiKey · authDomain · projectId · appId)만. **PR #4 미리보기 주소(`navi-presenter-git-feature-stage-1-realtime-jin-jin2.vercel.app`)에서만** 켜고, Production · localhost · GitHub 시험에서는 비어 있어요(0.7처럼 이 기기 안에서만). 주소 확인은 ‘어디서 먼저 켤지’일 뿐이고, 접근은 보안 규칙이 정해요 |
+| 미리보기 연결 | `public/navi-config.js`에 공개 값 4개(apiKey · authDomain · projectId · appId)만. **옛 PR #4 미리보기 주소(`navi-presenter-git-feature-stage-1-realtime-jin-jin2.vercel.app`)에서만** 켜고, Production · localhost · GitHub 시험에서는 비어 있어요(0.7처럼 이 기기 안에서만). 주소 확인은 ‘어디서 먼저 켤지’일 뿐이고, 접근은 보안 규칙이 정해요 |
