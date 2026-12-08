@@ -583,6 +583,8 @@ test("반영 시간: 휴대폰 → 수업 화면 · 교사 화면, 교사 PC →
   const pc = await teacherStarts(browser, errors, who);
   const ph = await phoneJoins(browser, errors, pc.url, who);
   await expect(curLabel(ph.page)).toHaveText(LABELS[0]);
+  // 수업 중에 연 휴대폰은 수업 시간을 맞춘 뒤에 넘겨요(CLASS-CLOCK 2-6, 그 전에는 넘기기가 막혀 있어요). 재기는 그 뒤부터
+  await expect(ph.page.locator(".thumb-nav.frozen")).toHaveCount(0);
   await observe(pc.stage, ".stage-bar .chip");
   await observe(pc.page, ".js-cur-label");
   await observe(ph.page, ".js-cur-label");
