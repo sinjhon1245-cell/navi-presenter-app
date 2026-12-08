@@ -1,6 +1,6 @@
 # 실제 Firebase 프로젝트 만들기 — 콘솔에서 누를 곳 (1단계-1)
 
-> **2026-11-03 진행 상황**: 1–3은 끝났어요. 프로젝트 ID는 **`navi-presenter-fd289`**(콘솔에서 약관 동의와 함께 만듦), Firestore 서울 · 보안 규칙 배포는 Firebase CLI · MCP로 했어요(`docs/STAGE1-1-REALTIME.md` 9-10). 4 구글 로그인 · 5 승인된 도메인 · 6 웹 앱 등록도 CLI · MCP로 끝냈어요(콘솔에서 누를 것 없음): 웹 앱 `navi-presenter-web`, 구글 로그인 켬(창 이름 ‘수업 내비’, 지원 이메일 교사 계정, 다른 로그인 방법은 꺼짐), 승인된 도메인 4개(`navi-presenter-fd289.firebaseapp.com` · `navi-presenter-fd289.web.app` · `navi-presenter.vercel.app` · PR #4 미리보기). 이 PC의 `localhost`는 목록에 없어요(필요할 때 따로 더해요). 아래는 콘솔로 할 때의 안내로 남겨 둬요.
+> **2026-11-03 진행 상황**: 1–3은 끝났어요. 프로젝트 ID는 **`navi-presenter-fd289`**(콘솔에서 약관 동의와 함께 만듦), Firestore 서울 · 보안 규칙 배포는 Firebase CLI · MCP로 했어요(`docs/STAGE1-1-REALTIME.md` 9-10). 4 구글 로그인 · 5 승인된 도메인 · 6 웹 앱 등록도 CLI · MCP로 끝냈어요(콘솔에서 누를 것 없음): 웹 앱 `navi-presenter-web`, 구글 로그인 켬(창 이름 ‘수업 내비’, 지원 이메일 교사 계정, 다른 로그인 방법은 꺼짐), 승인된 도메인 4개(`navi-presenter-fd289.firebaseapp.com` · `navi-presenter-fd289.web.app` · `navi-presenter.vercel.app` · 옛 PR #4 미리보기). 이 PC의 `localhost`는 목록에 없어요(필요할 때 따로 더해요). 아래는 콘솔로 할 때의 안내로 남겨 둬요.
 
 > 교사가 직접 해요(교사 구글 계정 로그인이 필요해요). 무료 **Spark** 그대로, 결제 수단은 넣지 않아요. **‘업그레이드’ · ‘Blaze’는 누르지 않아요.**
 > 메뉴 이름은 2026년 Firebase 콘솔 기준이에요. 화면이 한국어면 앞 이름, 영어면 괄호 안 이름이에요. 예전 화면이면 왼쪽 메뉴가 ‘빌드(Build)’ 하나로 묶여 있을 수 있어요.
