@@ -6714,7 +6714,16 @@ button.pchip { cursor: pointer; font-family: inherit; }
   document.addEventListener("pointercancel", ptrUp, true);
   document.addEventListener("change", () => { changing = true; }, true);
   document.addEventListener("change", () => { changing = false; });
+  // the same with the keyboard: Tab out of a field that changed. Redrawn right then, the field Tab was moving to is swapped for a new
+  // one before it gets the focus, so the focus fell to the page and what the teacher typed next went nowhere (known since main, 2026-12-08,
+  // tests/tab-focus.spec.js). That one redraw now waits until the focus has moved; draw() keeps it on the field it moved to (its id)
+  let keyNav = false, drawAfterKey = false;
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Tab") { keyNav = true; setTimeout(() => { keyNav = false; }, 0); } }, true);
   function render() {
+    if (changing && keyNav) {
+      if (!drawAfterKey) { drawAfterKey = true; setTimeout(() => { drawAfterKey = false; render(); }, 0); }
+      return;
+    }
     if (changing && ptrDown) {
       drawAfterClick = true;
       // a press that never ends here (the window lost the mouse): drawn anyway
