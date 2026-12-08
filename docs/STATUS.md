@@ -10,8 +10,8 @@
 
 | 무엇 | 지금 |
 | --- | --- |
-| 정식 사이트 | https://navi-presenter.vercel.app = **main의 최신 커밋**(Vercel Production, main 병합 = 배포). 2026-12-08에 #7 · #8 · #9 · #10 · #11을 차례로 병합 · 배포했어요(4절). 바로 앞의 기능 배포는 #9 = main `0b912d6` |
-| 시험(2026-12-08) | 단위 시험 79(`node:test`) · 화면 크기 시험 581 통과 · 0 실패 · 385 건너뜀(그 화면 크기에 해당 없음) · Firebase 179 통과 · 0 실패(#9 병합 직전 CI). #11이 Tab 시험(PC · 태블릿)을 더했어요. 가끔 흔들리는 시험과 원인은 `docs/FLAKY-TESTS.md` |
+| 정식 사이트 | https://navi-presenter.vercel.app = **main의 최신 커밋**(Vercel Production, main 병합 = 배포). 2026-12-08에 #7 · #8 · #9 · #11 · #10 차례로 병합 · 배포했어요(4절). 마지막 기능 배포는 #11 = main `1c547c8` |
+| 시험(2026-12-08) | 단위 시험 79(`node:test`) · 화면 크기 시험 585 통과 · 0 실패 · 387 건너뜀(그 화면 크기에 해당 없음) · Firebase 179 통과 · 0 실패(#11 병합 직전 CI `48009495924`). 가끔 흔들리는 시험과 원인은 `docs/FLAKY-TESTS.md` |
 | 운영 Firebase | `navi-presenter-fd289`(무료 Spark, Firestore 서울). 운영 규칙 = main의 `firestore.rules`(sha256 `1f09270f…`, 2026-11-15 배포) |
 | 앱 설정(`public/navi-config.js`) | 정식 주소에서만 Firebase 켬 · `pin: false`(PIN 연결 끔) · `drive: true`(PPTX → Google 변환). localhost · Vercel 미리보기 주소에서는 Firebase 꺼짐(이 브라우저 안에서만 동작) |
 | 시험 환경 | 시험 Firebase `navi-presenter-test` + 시험 주소(브랜치 `test/live-firebase`). `docs/FIREBASE-TEST-ENV.md` |
@@ -114,7 +114,7 @@
 | 무엇 | 지금 | 방향(대규모 리팩터링은 하지 않음) |
 | --- | --- | --- |
 | 한 파일 앱 | `public/index.html` 약 7,100줄(main) · 전역 `let` 70여 줄 · `render()` 300여 곳 · 클릭 처리 하나가 170여 갈래. 로직 안에서 화면을 바로 그림 | 손대는 로직부터 작게 화면 밖으로(`public/core/`, 단위 시험 PR) |
-| 시험 | Playwright(화면을 거침)가 대부분이고(화면 크기 시험 581 · Firebase 179), 단위 시험은 79개(`public/core/` · CI 판정)뿐. UI를 다시 만들면 Playwright 시험 대부분을 함께 고쳐야 함 | 리디자인 전에 저장 · 동기화 · 시계 · 기록 로직을 `public/core/`로 옮겨 단위 시험을 늘려요(PR #5가 정해진 뒤) |
+| 시험 | Playwright(화면을 거침)가 대부분이고(화면 크기 시험 585 · Firebase 179), 단위 시험은 79개(`public/core/` · CI 판정)뿐. UI를 다시 만들면 Playwright 시험 대부분을 함께 고쳐야 함 | 리디자인 전에 저장 · 동기화 · 시계 · 기록 로직을 `public/core/`로 옮겨 단위 시험을 늘려요(PR #5가 정해진 뒤) |
 | 죽은 코드 | `assets` 올리기 · `memos` 컬렉션 · 아티팩트 실행 환경 분기 · `OLD_SIG` 등 | 그 부분을 고칠 때 함께 정리 |
 | 낡은 주석 | `public/claude-shim.js` 머리(“기록은 이 브라우저에”라고 적힘, 실제로는 계정에도), `firestore.rules` 54행(`run` 설명) | 그 파일을 고치는 PR에서(규칙 주석은 다음 규칙 배포 때) |
 | CI | 30분 제한. apt 글꼴은 보관본으로, 화면 · Firebase 시험은 나란히(#7). 시험이 늘면 Firebase 줄이 가장 길어요 | 시간은 실행 요약의 ‘오래 걸린 시험 파일’로 보며 필요할 때 나눠요 |
@@ -131,11 +131,11 @@ main 보호 규칙이 ‘main 최신’ · 필수 검사 `playwright`를 요구�
 | #7 | CI: 글꼴 보관 · 단위 · 화면 · Firebase 시험 나란히 · 필수 검사 `playwright`가 셋을 모두 판정 | 병합 `789936c`(2026-12-08) |
 | #8 | 이 문서 · 문서 최신화 · 다음 설계 | 병합 `442742c` |
 | #9 | 내 수업 저장 안정성(2절 A · B) · 수업 지우기 판 확인 · 수업 끝낸 직후 PIN 바꾸기 | 병합 `0b912d6`. 운영 규칙 · 데이터 변경 없음 |
-| #10 | 시험만: 휴대폰 360 장면 알약 확인 안정화 · 흔들리는 시험 목록(`docs/FLAKY-TESTS.md`) | 병합 |
-| #11 | Tab으로 칸 옮길 때 포커스 유지 · 이 문서 2026-12-08 판 | 병합 |
+| #10 | 시험만: 휴대폰 장면 알약 확인 안정화 · 흔들리는 시험 목록(`docs/FLAKY-TESTS.md`) · 이 문서 2026-12-08 판 | 병합 |
+| #11 | Tab으로 칸 옮길 때 포커스 유지(새 시험 `tests/tab-focus.spec.js`) | 병합 `1c547c8`. 정식 사이트에서도 확인(이 브라우저에만 만든 시험 수업으로, 지움) |
 | #5 | 수업 시계 정확도 · 끊긴 뒤 동기화(옛 #27), main(#7–#9)을 합침 | **Draft · 병합 안 함**. 운영 규칙(`validBy`)을 앱보다 먼저 배포해야 하고(승인 필요), 실기기 확인 전(`docs/DEVICE-TEST.md`) |
 
-#7 · #8 · #9는 squash로 병합했어요. `docs/DEVELOPMENT.md`의 병합 방식(Merge commit)과 달라요(내용은 같고, 커밋 하나하나는 PR 페이지에 남아 있어요). #10부터는 Merge commit이에요.
+#7 · #8 · #9는 squash로 병합했어요. `docs/DEVELOPMENT.md`의 병합 방식(Merge commit)과 달라요(내용은 같고, 커밋 하나하나는 PR 페이지에 남아 있어요). #11 · #10은 Merge commit이에요.
 
 | 시험 브랜치(병합 안 함) | 무엇 |
 | --- | --- |
