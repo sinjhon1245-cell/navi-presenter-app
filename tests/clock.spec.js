@@ -395,7 +395,7 @@ test("시계 11 · 1초 미만 빠른 이동 20번: 기록 전체 = 장면 합 =
   const rec = recCheck(r, rs);
   note(Object.assign({ case: "빠른 이동" }, rec, { scenes: r.scenes.map((x) => x.sec) }));
   recOk(rec);
-  expect(Math.abs(rec.total - rec.endMinusStart), "전체 = 끝 − 시작").toBeLessThanOrEqual(0.1);
+  expect(Math.abs(tenths(rec.total) - tenths(rec.endMinusStart)), "전체 = 끝 − 시작(0.1초 단위로 비교)").toBeLessThanOrEqual(1);
   expect(r.scenes[1].sec, "0.3초씩 머문 장면도 남아요").toBeGreaterThan(0);
   expect(real(errors)).toEqual([]);
 });
@@ -1005,6 +1005,6 @@ test("시계 31 · 맞춘 휴대폰 두 대가 0.5초 안에 번갈아 넘겨도
   note(Object.assign({ case: "맞춘 휴대폰 두 대가 빠르게 번갈아" }, row, rec));
   expect(row.logNegative, "세션 기록에 음수 장면 없음(시간이 거꾸로 가지 않음)").toEqual([]);
   recOk(rec);
-  expect(Math.abs(rec.total - rec.endMinusStart), "전체 = 끝 − 시작").toBeLessThanOrEqual(0.1);
+  expect(Math.abs(tenths(rec.total) - tenths(rec.endMinusStart)), "전체 = 끝 − 시작(0.1초 단위로 비교)").toBeLessThanOrEqual(1);
   expect(real(errors)).toEqual([]);
 });

@@ -148,3 +148,19 @@ export const readDoc = (page, path, until) => page.evaluate(([path, until]) => n
     clearTimeout(timer); off(); res(d);
   }, (e) => { clearTimeout(timer); rej(e); });
 }), [path, until || null]);
+
+// ---------- 경쟁을 늘 같은 순서로 재현해요(2026-12-04) ----------
+// 휴대폰이 보낸 조작(거래)이 서버를 읽기 직전에 한 번 붙잡아 둬요. 그 사이 교사 PC가 한 일이 먼저 서버에 들어간 뒤 놓아요.
+// arm() → 휴대폰에서 누르기 → await caught → PC가 하기 → release(). 붙잡지 않을 때는 그대로 지나가요
+export async function holdTx(ctx) {
+  const g = { armed: false };
+  await ctx.route(/documents:batchGet/, async (route) => {
+    if (g.armed) { g.armed = false; g.hit(); await g.gate; }
+    await route.continue().catch(() => {});
+  });
+  g.arm = () => { g.armed = true; g.gate = new Promise((r) => { g.release = r; }); g.caught = new Promise((r) => { g.hit = r; }); };
+  return g;
+}
+// 에뮬레이터에서만(관리자 권한): 문서를 있는 그대로 읽어요
+export const adminRead = async (p) => { const r = await fetch("http://" + EMU + "/v1/projects/" + PROJECT + "/databases/(default)/documents/" + p, { headers: ADMIN }); return r.ok ? r.json() : null; };
+export const fieldOf = (d, k) => { const v = d && d.fields && d.fields[k]; return v ? Object.values(v)[0] : undefined; };

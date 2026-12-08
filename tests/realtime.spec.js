@@ -4,7 +4,7 @@
 // 실행: npm run test:emu (에뮬레이터 없이 npm test로 돌리면 '건너뜀'으로 나와요)
 import { test, expect } from "@playwright/test";
 import { LABELS, watch, curLabel, nextBtn, localRecords, finishLesson, idbRecords, VIDEO, fakeMedia, addMaterial, showOnStage, frameEl, mark, marked, born, played, V, fakeYouTube, pstate, ptime, pborn, frame, bar, chip, videoLesson } from "./helpers.js";
-import { EMU, PROJECT, PC, PHONE, needEmulator, email, device, signIn, pcLinked, qrUrl, teacherStarts, phoneJoins, stageLabel, readDoc, uidAfterSignIn } from "./firebase-helpers.js";
+import { EMU, PROJECT, PC, PHONE, needEmulator, email, device, signIn, pcLinked, qrUrl, teacherStarts, phoneJoins, stageLabel, readDoc, uidAfterSignIn, holdTx, adminRead, fieldOf } from "./firebase-helpers.js";
 
 needEmulator();
 test.describe.configure({ timeout: 120000 });
@@ -493,6 +493,74 @@ test("늦게 닿는 휴대폰 조작: 교사 PC가 그 사이 아무것도 안 �
   expect(errors.filter((e) => !/net::/.test(e))).toEqual([]);
 });
 
+// 2026-12-04(docs/CLASS-CLOCK.md 10): e2e.spec.js 8단계에서 PC가 자료를 띄웠다 내린 바로 뒤 휴대폰 ‘다음’이 “보내지 못했어요”로 버려졌어요(로컬 3번 중 2번).
+// 잰 것: PC 화면 · 수업 화면은 바로 바뀌지만 PC의 쓰기는 거래로 하나씩 가서 서버(와 휴대폰)에 0.15–0.25초 늦게 닿아요. 휴대폰은 PC의 띄우기를 받기 전에
+// 눌렀고, 휴대폰 조작은 수업 전체의 at가 휴대폰이 본 것과 같을 때만 받아서 버려졌어요. at 하나로는 PC가 신호만 눌러도, 띄웠다 이미 내려도 버려요.
+// 이제는 PC의 늦은 쓰기(ownMerge)와 같은 기준이에요: 같은 수업 · 같은 장면 방문이고, 휴대폰이 보지 못한 것이 화면 위에 새로 떠 있지 않으면 받아요.
+// 재현: 휴대폰 ‘다음’이 서버를 읽기 전에 붙잡아 두고(holdTx), PC가 한 일이 서버에 들어간 뒤 놓아요(늘 같은 순서)
+test("PC 조작 바로 뒤 휴대폰 ‘다음’: PC가 띄웠다 내린 자료 · 신호뿐이면 받아요. 휴대폰이 보지 못한 자료가 떠 있거나 PC가 장면을 넘겼으면 받지 않고 그 뜻을 말해요(한 번씩 누른 ‘다음’은 한 장면만)", async ({ browser }) => {
+  const errors = [], who = email("teacher");
+  const pc = await teacherStarts(browser, errors, who);
+  const ph = await phoneJoins(browser, errors, pc.url, who);
+  await expect(curLabel(ph.page)).toHaveText(LABELS[0]);
+  const uid = await pc.page.evaluate(async () => (await window.claude.use("db")).account.uid);
+  const sess = async () => adminRead("teachers/" + uid + "/sessions/s" + pinOf(pc));
+  const warn = ph.page.locator(".thumb-nav .warn-note"), hold = await holdTx(ph.ctx);
+  // 휴대폰 ‘다음’을 붙잡고, PC가 한 일이 서버에 들어간 뒤 놓아요(휴대폰은 누른 뒤 3초 안의 조작만 보내서 그 안에 놓아요)
+  const race = async (pcDoes, onServer) => {
+    hold.arm();
+    const t = Date.now();
+    await nextBtn(ph.page).click();
+    await hold.caught;
+    await pcDoes();
+    await expect.poll(async () => onServer(await sess()), { timeout: 2000 }).toBe(true);
+    expect(Date.now() - t, "휴대폰이 누른 뒤 3초 안에 놓아요(늦은 조작은 원래 버려요)").toBeLessThan(2500);
+    hold.release();
+  };
+  // 수업 화면에 띄울 수 있는 자료가 있는 장면(3번째 ‘세 가지 상태’)으로 가요
+  await pc.page.keyboard.press("PageDown");
+  await pc.page.keyboard.press("PageDown");
+  await expect.poll(() => same3(pc, ph)).toBe(LABELS[2]);
+  // PC가 이 장면의 자료 하나를 수업 화면에 띄워요(그 자료 id)
+  const show = async () => {
+    await pc.page.keyboard.press("m");
+    const b = pc.page.locator('.pv-right .item [data-act="tv"]').filter({ hasText: "수업 화면에 띄우기" }).first(), id = await b.getAttribute("data-v");
+    await b.click();
+    await pc.page.keyboard.press("m");
+    return id;
+  };
+  const used = (d) => ((fieldOf(d, "used") || {}).values || []).map((v) => v.stringValue);
+  let id = "";
+  // A. 휴대폰 ‘다음’이 서버에 닿기 전에 PC가 자료를 띄웠다가 내렸고, 둘 다 서버에 들어간 뒤 닿아요 → 받아요(e2e 8단계의 경쟁)
+  await race(async () => { id = await show(); await pc.page.keyboard.press("PageDown"); }, (d) => fieldOf(d, "tv") === null && used(d).includes(id));
+  await expect.poll(() => same3(pc, ph)).toBe(LABELS[3]);
+  await expect(warn).toHaveCount(0);
+  // B. PC가 휴대폰이 보지 못한 자료를 띄운 채 → 받지 않아요(휴대폰이 보지 못한 자료를 걷고 넘어가지 않아요).
+  // e2e 8단계에서 휴대폰의 읽기가 PC의 띄우기와 내리기 사이에 닿으면 이 경우예요
+  await race(async () => { id = await show(); }, (d) => fieldOf(d, "tv") === id);
+  await expect(warn).toContainText("그 사이 수업이 바뀌었어요");
+  await pc.page.waitForTimeout(1500);
+  expect(await same3(pc, ph)).toBe(LABELS[3]);
+  expect(fieldOf(await sess(), "tv"), "PC가 띄운 자료는 그대로예요").toBe(id);
+  // PC에서 자료를 내리면 휴대폰에 ‘다음’이 다시 보여요
+  await pc.page.keyboard.press("PageDown");
+  await expect(nextBtn(ph.page)).toBeVisible();
+  await expect(warn).toHaveCount(0, { timeout: 8000 });
+  // C. PC가 신호만 누른 바로 뒤 → 받아요(신호는 장면과 화면을 바꾸지 않아요)
+  const lights = (d) => ((fieldOf(d, "reactions") || {}).values || []).length, n0 = lights(await sess());
+  await race(() => pc.page.keyboard.press("1"), (d) => lights(d) > n0);
+  await expect.poll(() => same3(pc, ph)).toBe(LABELS[4]);
+  await expect(warn).toHaveCount(0);
+  // D. PC가 장면을 넘긴 바로 뒤 → 받지 않아요. 둘이 한 번씩 누른 ‘다음’은 한 장면만(같은 장면에서 계산한 두 ‘다음’이 두 장면을 넘기지 않아요)
+  const c0 = fieldOf(await sess(), "cur");
+  await race(() => pc.page.keyboard.press("PageDown"), (d) => fieldOf(d, "cur") !== c0);
+  await expect(warn).toContainText("그 사이 수업이 바뀌었어요");
+  await expect.poll(() => same3(pc, ph)).toBe(LABELS[5]);
+  await pc.page.waitForTimeout(1500);
+  expect(await same3(pc, ph), "늦게라도 넘어가지 않아요").toBe(LABELS[5]);
+  expect(errors.filter((e) => !/net::/.test(e))).toEqual([]);
+});
+
 // ---------- 반영 시간: 한쪽에서 누른 순간부터 반대쪽 화면 글자가 바뀐 순간까지(두 브라우저 안의 시각으로 재요) ----------
 const stats = (a) => {
   const s = a.slice().sort((x, y) => x - y), q = (p) => s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)];
@@ -515,6 +583,8 @@ test("반영 시간: 휴대폰 → 수업 화면 · 교사 화면, 교사 PC →
   const pc = await teacherStarts(browser, errors, who);
   const ph = await phoneJoins(browser, errors, pc.url, who);
   await expect(curLabel(ph.page)).toHaveText(LABELS[0]);
+  // 수업 중에 연 휴대폰은 수업 시간을 맞춘 뒤에 넘겨요(CLASS-CLOCK 2-6, 그 전에는 넘기기가 막혀 있어요). 재기는 그 뒤부터
+  await expect(ph.page.locator(".thumb-nav.frozen")).toHaveCount(0);
   await observe(pc.stage, ".stage-bar .chip");
   await observe(pc.page, ".js-cur-label");
   await observe(ph.page, ".js-cur-label");
