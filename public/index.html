@@ -1987,9 +1987,14 @@ button.pchip { cursor: pointer; font-family: inherit; }
     else if (ctl === "free") wantHub().catch(() => {});
   }
   function ownKick() { if (ownBusy) return; ownBusy = true; Promise.resolve().then(ownPump); }
+  // ownIdle: until the writes already on their way have had the server's answer. A PIN change right after ending a class waits here, or the
+  // server would still see the class running (the end not there yet) and refuse it (control.spec.js, docs/DATA-SAFETY.md 9-1)
+  let ownWait = [];
+  const ownIdle = () => ownBusy ? new Promise((res) => ownWait.push(res)) : Promise.resolve();
+  function ownStop() { ownBusy = false; const w = ownWait; ownWait = []; w.forEach((f) => f()); }
   function ownPump() {
     clearTimeout(ownTimer);
-    if (!ownQ.length || ctl !== "mine" || !guardOn()) { ownBusy = false; return; }
+    if (!ownQ.length || ctl !== "mine" || !guardOn()) { ownStop(); return; }
     ownBusy = true;
     const part = ownQ.slice(0, ownSolo ? 1 : 30);
     db.held(tabId, part).then(() => {
@@ -1998,7 +2003,7 @@ button.pchip { cursor: pointer; font-family: inherit; }
       ownSolo = false; ownPump();
     }, (e) => {
       const c = e && e.code;
-      ownBusy = false;
+      ownStop();
       if (c === "lost") { lostHub(); return; }
       if (c === "hub-denied") { hubOff = true; ownFlush(); render(); return; }
       if (OWN_RETRY.includes(c)) { ownTimer = setTimeout(ownKick, 2000); return; }
@@ -2096,6 +2101,8 @@ button.pchip { cursor: pointer; font-family: inherit; }
   // the PIN moves only between classes. The server is asked first (this window still holds the class, and no class runs on this PIN),
   // and only then does anything change here. The old PIN's class document and the records stay as they are
   const PIN_LIVE = "수업 중에는 PIN을 바꿀 수 없어요. 수업을 끝낸 뒤 바꿔 주세요.";
+  // this window ended the class, but the server has not taken the end yet (a write that failed and waits to go again)
+  const PIN_WAIT = "수업을 끝낸 것이 아직 저장되지 않았어요. 잠시 뒤 다시 눌러 주세요.";
   let pinTry = "";
   const pinLock = () => liveClass() ? PIN_LIVE : guardOn() && isHub() && ctl === "other" ? "PIN은 수업을 맡은 기기에서 바꿔요." : pinTry;
   function changePin() {
@@ -6913,10 +6920,10 @@ button.pchip { cursor: pointer; font-family: inherit; }
         if (liveClass() || (guardOn() && ctl === "other")) { render(); break; }
         if (pinMove) break;
         const had = pairOn() && liveDevices().length > 0;
-        const move = pinMove = wantHub().then(changePin);
+        const move = pinMove = wantHub().then(ownIdle).then(changePin);
         const done = () => { if (pinMove === move) pinMove = null; };
         move.then(() => { done(); if (had) pairMsg = "PIN을 바꿔서, PIN으로 연결한 휴대폰은 다시 연결해야 해요."; render(); },
-          (e) => { done(); pinTry = e && e.code === "live" ? PIN_LIVE : "PIN을 바꾸지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요."; render(); });
+          (e) => { done(); pinTry = e && e.code === "live" ? (liveClass() ? PIN_LIVE : PIN_WAIT) : "PIN을 바꾸지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요."; render(); });
         render();
         break;
       }
