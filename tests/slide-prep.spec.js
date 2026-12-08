@@ -166,7 +166,8 @@ test("장면 목록: 겹치지 않는 장면 이름이 두 줄까지 보이고, 
     await expect(rows.nth(7)).toHaveAttribute("title", "8. 활동1 · 지도에 붙임 쪽지 붙이기");
   } else {
     // 휴대폰: 장면 알약은 한 줄
-    expect(await rows.nth(7).locator(".t").evaluate((e) => getComputedStyle(e).whiteSpace)).toBe("nowrap");
+    // 목록이 다시 그려지는 순간 옛 요소를 읽으면 빈 값("")이 와요(문서에서 떨어진 요소). 지금 보이는 요소의 값을 봐요(기대는 그대로 nowrap)
+    await expect(rows.nth(7).locator(".t")).toHaveCSS("white-space", "nowrap");
   }
   await noSideScroll(page);
   expect(errors).toEqual([]);
