@@ -14,7 +14,7 @@
 | `public/navi-config.js` | Firebase 웹 앱 설정. 브라우저용 공개 값이고 비밀 키가 아니에요(보호는 보안 규칙이 해요) |
 | `firestore.rules` | Firestore 보안 규칙 |
 | `tests/` | Playwright 시험(화면 크기 6가지 + Firebase 에뮬레이터 묶음), `tests/fixtures/`는 직접 만든 시험용 PDF · PPTX |
-| `docs/` | 화면 · 기능 · 설계 문서(`SPEC.md`, `DESIGN-SYSTEM.md` 등) |
+| `docs/` | **지금 상태 `STATUS.md`(기준)** · 개발 · 배포 절차 `DEVELOPMENT.md` · 화면 · 기능 · 설계 문서(`SPEC.md` 등) |
 | `CLAUDE.md` | Claude Code로 작업할 때의 규칙과 지금 상태 |
 
 ## 내 컴퓨터에서 열기
@@ -41,7 +41,7 @@ PR과 main에서는 GitHub Actions(`.github/workflows/test.yml`)가 같은 시�
 
 ## 배포
 
-Vercel이 `public/`을 그대로 올려요(`vercel.json`). Firebase 보안 규칙은 앱과 따로, 규칙을 먼저 배포해요.
+Vercel이 `public/`을 그대로 올려요(`vercel.json`). Firebase 보안 규칙은 앱과 따로, 규칙을 먼저 배포해요. main에 병합하면 정식 사이트에 바로 배포돼요. 자세한 절차는 `docs/DEVELOPMENT.md`.
 
 ## 저작권
 

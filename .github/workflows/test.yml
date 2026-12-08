@@ -21,10 +21,64 @@ permissions:
   contents: read
 
 jobs:
-  playwright:
+  # 단위 시험(test-unit/, Node 기본 node:test, 의존성 없음): 화면과 상관없는 로직(public/core/)을 브라우저 없이 확인해요.
+  # 화면을 다시 만들어도 남는 시험이에요. 아래 Playwright와 따로 돌아서, 어느 쪽이 실패했는지 바로 보여요(2026-12-02)
+  unit:
     runs-on: ubuntu-24.04
-    # 작업 전체(준비 약 2분 + 시험)의 시간 제한이에요. 시험 하나하나의 시간 기준과는 따로예요.
-    # 시험 단계: main(ac2a6e6) 11분, 학생 화면 안정성(PR #9) 16분, 장면 진행(PR #8)까지 합치면 약 19분이라 20분으로는 끝나기 전에 멈춰요(2026-11-10)
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 단위 시험 (node:test)
+        run: |
+          set -o pipefail
+          npm run -s test:unit 2>&1 | tee unit.log
+      - name: 결과 요약 (통과 · 실패 · 건너뜀)
+        if: always()
+        run: |
+          {
+            echo "### 단위 시험 (node:test)"
+            echo ""
+            echo "| 시험 | 통과 | 실패 | 건너뜀 | 할 일 | 취소 |"
+            echo "| --- | --- | --- | --- | --- | --- |"
+            n() { v=$(grep -oE "^(ℹ|#) $1 [0-9]+" unit.log 2>/dev/null | grep -oE "[0-9]+$" | tail -1); echo "${v:-?}"; }
+            echo "| $(n tests) | $(n pass) | $(n fail) | $(n skipped) | $(n todo) | $(n cancelled) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # 시험이 하나도 돌지 않았으면(파일을 못 찾음 등) 통과로 보지 않아요
+          t=$(grep -oE "^(ℹ|#) tests [0-9]+" unit.log 2>/dev/null | grep -oE "[0-9]+$" | tail -1)
+          if [ -z "$t" ] || [ "$t" -eq 0 ]; then echo "::error::단위 시험이 하나도 돌지 않았어요"; exit 1; fi
+
+  playwright:
+    # main 보호 규칙이 기다리는 검사 이름(playwright)은 그대로예요(저장소 설정은 바꾸지 않아요). 이 작업은 세 시험 — 단위 시험(unit),
+    # 화면 시험 · Firebase 에뮬레이터 시험(browser의 두 줄) — 이 모두 ‘success’일 때만 통과해요. 하나라도 실패 · 취소 · 건너뜀 · 결과 없음이면
+    # 실패해요(판정 scripts/ci-gate.js, 단위 시험 test-unit/ci-gate.test.js). 각 시험 줄은 예상한 시험이 실제로 돌지 않았으면 스스로 실패해요
+    needs: [unit, browser]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: 세 시험 결과 모으기
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          REQUIRED: unit,browser
+        run: node scripts/ci-gate.js
+
+  browser:
+    name: 시험 (${{ matrix.part == 'ui' && '화면 크기 6가지' || 'Firebase 에뮬레이터' }})
+    runs-on: ubuntu-24.04
+    strategy:
+      # 하나가 실패해도 다른 하나는 끝까지 돌려, 두 쪽의 결과를 모두 남겨요
+      fail-fast: false
+      matrix:
+        part: [ui, firebase]
+    # 작업 전체(준비 + 시험 + 요약)의 시간 제한이에요. 시험 하나하나의 시간 기준과는 따로예요.
+    # 2026-12-02 측정(한 줄로 돌 때): 시험 단계 main 약 13분, PR #5(수업 시계) 약 17–20분. 시험 시간 합의 절반 넘게(PR #5에서 1,336초 / 2,471초)가
+    # Firebase 시험이라 화면 시험과 나눠 나란히 돌려요. 준비는 보통 1–2분인데, Ubuntu 내려받기 서버가 느린 날 apt 글꼴 받기가 4–11분 걸려
+    # 30분을 넘긴 적이 있어요(2026-11-23 취소). 그래서 글꼴을 보관해 두고, 시험 단계에 따로 제한을 둬 시간이 모자라도 ‘취소’ 대신 ‘실패’로 끝나고
+    # 요약 · 결과 파일이 남게 했어요(제한을 늘려 감추지 않아요)
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -33,30 +87,106 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: 한글 글꼴 (인터넷 글꼴을 못 받을 때 대신)
-        run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
-      - name: Chromium 설치
-        run: npx playwright install --with-deps chromium
+      # 글꼴(apt): 한글 글꼴 fonts-noto-cjk(인터넷 글꼴을 못 받을 때 대신)와 Playwright가 화면 시험용으로 까는 글꼴 9개(install-deps).
+      # Ubuntu 내려받기 서버가 가끔 아주 느려요(78–90kB/s: 2026-11-23 한글 글꼴 61MB에 11분 → 작업 시간 초과로 취소, 2026-12-02 Playwright 글꼴
+      # 21MB에 4분 28초). 한 번 받은 .deb를 보관해 두고 다음부터는 받지 않고 설치해요. 깔리는 글꼴은 예전과 같아요(화면 시험 결과가 바뀌지 않게).
+      # 보관 열쇠에 GitHub 서버 이미지 판을 넣어, 이미지가 바뀌면(보통 주 1회) 새로 받아요
+      - name: 서버 이미지 판 (글꼴 보관 열쇠)
+        id: img
+        run: echo "v=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - name: 글꼴 보관 꺼내기
+        id: fonts
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/navi-apt
+          key: navi-apt-${{ runner.os }}-${{ steps.img.outputs.v }}-${{ hashFiles('package-lock.json') }}
+      - name: 글꼴 받기 (보관한 것이 없을 때만)
+        if: steps.fonts.outputs.cache-hit != 'true'
+        timeout-minutes: 12
+        run: |
+          echo 'APT::Keep-Downloaded-Packages "true"; Binary::apt::APT::Keep-Downloaded-Packages "true";' | sudo tee /etc/apt/apt.conf.d/99navi-keep-debs
+          sudo apt-get clean
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
+          npx playwright install-deps chromium
+          mkdir -p ~/navi-apt
+          find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp {} ~/navi-apt/ \;
+          ls ~/navi-apt | tee ~/navi-apt/LIST
+      # 두 시험이 같은 열쇠로 동시에 보관하려 하면 하나는 ‘이미 있음’으로 끝나요(시험에는 상관없어요)
+      - name: 글꼴 보관 (다음 실행에서 다시 받지 않게)
+        if: steps.fonts.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/navi-apt
+          key: ${{ steps.fonts.outputs.cache-primary-key }}
+      - name: 글꼴 설치 (보관한 것)
+        if: steps.fonts.outputs.cache-hit == 'true'
+        timeout-minutes: 12
+        run: |
+          cat ~/navi-apt/LIST
+          set -- ~/navi-apt/*.deb
+          # apt가 묶음 안의 설치 순서와 판 조건(Breaks)을 함께 풀어요. 예전처럼 dpkg -i로 깔면 같은 라이브러리의 두 꾸러미
+          # (Playwright가 함께 올린 libasound2t64 · libasound2-data)가 서로의 판 조건에 걸려 실패했어요(2026-12-02, CI 46868231831)
+          if [ ! -e "$1" ]; then
+            echo "보관한 .deb가 없어요(이 서버 이미지에 이미 있었어요)"
+          elif sudo apt-get install -y --no-download "$@"; then
+            echo "보관한 글꼴을 설치했어요"
+          else
+            echo "::warning::보관한 글꼴을 설치하지 못해 새로 받아요"
+            # 반쯤 깔린 꾸러미가 있으면 먼저 고쳐요(그대로 두면 다음 apt-get install이 ‘Unmet dependencies’로 멈춰요)
+            sudo apt-get -f install -y || true
+            sudo apt-get update && sudo apt-get install -y fonts-noto-cjk && npx playwright install-deps chromium
+          fi
+      - name: 글꼴 확인 (한글 Noto Sans CJK)
+        run: |
+          if fc-list :lang=ko family | grep -q "Noto Sans CJK"; then echo "한글 글꼴이 있어요"; else echo "::error::한글 글꼴(Noto Sans CJK)이 없어요"; exit 1; fi
+      # 브라우저 파일은 Playwright 내려받기 서버에서 받아요(보통 10초 안). 시스템 파일은 위 글꼴 단계에서 깔았어요
+      - name: Chromium 설치 (브라우저 파일)
+        timeout-minutes: 5
+        run: npx playwright install chromium
       - name: 자바 21 (Firebase 에뮬레이터용, Microsoft OpenJDK)
+        if: matrix.part == 'firebase'
         uses: actions/setup-java@v4
         with:
           distribution: microsoft
           java-version: "21"
       - name: Firebase 에뮬레이터 파일 보관 (다음 실행에서 다시 받지 않게)
+        if: matrix.part == 'firebase'
         uses: actions/cache@v4
         with:
           path: ~/.cache/firebase/emulators
           key: firebase-emulators-${{ hashFiles('package-lock.json') }}
-      - name: 시험 (Firebase 에뮬레이터 안에서 전부)
-        run: npm run test:all
-      - name: 결과 요약 (통과 · 실패 · 건너뜀 · 미실행)
+      # 시험 단계에만 따로 둔 제한: 넘으면 이 단계가 ‘실패’로 끝나고, 아래 요약 · 결과 파일이 남아 어디서 멈췄는지 볼 수 있어요
+      # (작업 전체 제한에 걸리면 ‘취소’가 되어 요약도 남지 않았어요, 2026-11-23)
+      - name: 시험 (화면 크기 6가지, 에뮬레이터 없이)
+        if: matrix.part == 'ui'
+        timeout-minutes: 24
+        run: npm run test:ui
+      - name: 시험 (Firebase 에뮬레이터 안에서)
+        if: matrix.part == 'firebase'
+        timeout-minutes: 24
+        run: npm run test:emu
+      - name: 결과 요약 (통과 · 실패 · 건너뜀 · 미실행 · 걸린 시간)
         if: always()
+        env:
+          NAVI_PART: ${{ matrix.part == 'ui' && '화면 크기 6가지' || 'Firebase 에뮬레이터' }}
+          # 이 줄에서 실제로 돌아야 하는 프로젝트(하나라도 빠지거나 다른 프로젝트가 돌면 이 단계가 실패해요)
+          NAVI_EXPECT_PROJECTS: ${{ matrix.part == 'ui' && 'pc-1536x864,pc-1366x768,tablet-1024x768,tablet-768x1024,phone-390x844,phone-360x800' || 'firebase' }}
         run: node scripts/ci-summary.js
+      - name: 결과 파일 올리기 (시간 분석용, 7일 보관)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results-json-${{ matrix.part }}
+          path: playwright-report/results.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: 실패하면 결과 파일 올리기 (7일 보관)
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: test-results
+          name: test-results-${{ matrix.part }}
           path: |
             test-results
             playwright-report
