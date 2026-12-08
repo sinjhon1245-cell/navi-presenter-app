@@ -9,7 +9,7 @@
 | --- | --- |
 | 주소 | `navi-presenter-git-test-live-firebase-jin-jin2.vercel.app` (Vercel 로그인 또는 교사가 받은 임시 공유 링크) |
 | 브랜치 · 커밋 | `test/live-firebase` = PR #5 최신 + 시험 설정 `navi-config.js`만(병합 금지). 지금 커밋은 PR #5 본문 ‘시험 환경’에 적어요 |
-| 앱 | main(#7 · #8 · #9 · #10 · #11 포함) + #5 수업 시계 |
+| 앱 | main(#7 · #8 · #9 · #11 포함) + #5 수업 시계 |
 | Firebase | 시험 프로젝트 `navi-presenter-test`(규칙 = #5 규칙, 운영과 따로) |
 | 스위치 | PIN 끔(같은 계정 휴대폰만) · Google 변환 끔 |
 
